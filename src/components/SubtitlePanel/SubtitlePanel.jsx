@@ -1,8 +1,11 @@
-import React, { useRef } from 'react';
+import React, { useRef, useState, useEffect, useMemo, useCallback } from 'react';
 import useStore, {
   DEFAULT_BOX_WIDTH, BOX_WIDTH_MIN, BOX_WIDTH_MAX, TYPING, startDragGesture,
 } from '../../store/subtitleStore';
 import { t } from '../../locales';
+import { readingSpeedMap, describeReadingSpeed, formatCps } from '../../utils/readingSpeed';
+import FindReplaceBar, { revealSubtitle } from './FindReplaceBar';
+import ReadingSpeedSettings from './ReadingSpeedSettings';
 import {
   IconSubtitles,
   IconStickers,
@@ -14,6 +17,9 @@ import {
   IconAlignTop,
   IconAlignCenter,
   IconAlignBottom,
+  IconSearch,
+  IconGauge,
+  IconSliders,
 } from '../Icons/StudioIcons';
 
 function sToHMS(s) {
@@ -72,9 +78,56 @@ export default function SubtitlePanel({ addToast }) {
     addOverlayAtTime,
     activeRightTab, setActiveRightTab,
     selectedTrackType,
+    readingSpeed,
   } = useStore();
 
   const fileInputRef = useRef(null);
+  const tr = (k) => t(k, language);
+
+  // ── Find & replace (Ctrl+F / Ctrl+H) ──────────────────────────────────────
+  const [find, setFind] = useState({ open: false, replace: false, focusTick: 0 });
+  const [findOpts, setFindOpts] = useState({
+    query: '', replacement: '', matchCase: false, wholeWord: false, inText: true, inSource: false,
+  });
+  const [findMatchList, setFindMatchList] = useState([]);
+  const findHits = useMemo(() => new Set(find.open ? findMatchList.map((m) => m.id) : []), [find.open, findMatchList]);
+  const closeFind = useCallback(() => setFind((f) => ({ ...f, open: false })), []);
+
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+      if (e.code !== 'KeyF' && e.code !== 'KeyH') return; // by key position: works with any keyboard layout
+      // A dialog is open: the shortcut belongs to it, not to the panel behind
+      if (useStore.getState().unsavedPrompt || document.querySelector('[aria-modal="true"], .modal-overlay')) return;
+      e.preventDefault();
+      // Text selected in a subtitle box (one line) becomes the search
+      const el = document.activeElement;
+      let picked = '';
+      if (el && (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') && !el.closest('.find-bar')) {
+        try {
+          picked = el.value.slice(el.selectionStart, el.selectionEnd);
+        } catch (_) { /* inputs without a selection API */ }
+      }
+      if (picked && !picked.includes('\n') && picked.length <= 200) setFindOpts((o) => ({ ...o, query: picked }));
+      useStore.getState().setActiveRightTab('subtitles');
+      setFind((f) => ({ open: true, replace: e.code === 'KeyH' || (f.open && f.replace), focusTick: f.focusTick + 1 }));
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  // ── Reading speed ─────────────────────────────────────────────────────────
+  const [showCpsSettings, setShowCpsSettings] = useState(false);
+  const speeds = useMemo(() => readingSpeedMap(subtitles, readingSpeed), [subtitles, readingSpeed]);
+  const flaggedIds = useMemo(() => subtitles.filter((s) => speeds.get(s.id)?.flagged).map((s) => s.id), [subtitles, speeds]);
+
+  // Next flagged line after the selected one, wrapping round to the first
+  const goToNextWarning = () => {
+    if (!flaggedIds.length) return;
+    const selIdx = subtitles.findIndex((s) => s.id === selectedId);
+    const next = subtitles.find((s, i) => i > selIdx && speeds.get(s.id)?.flagged) ?? subtitles.find((s) => speeds.get(s.id)?.flagged);
+    if (next) revealSubtitle(next.id);
+  };
 
   const handleCopyFromPrev = (subId) => {
     const ok = copyStyleFromPreviousSubtitle(subId);
@@ -140,6 +193,48 @@ export default function SubtitlePanel({ addToast }) {
       {/* ── Tab Content: Subtitles ───────────────────────────────────────────── */}
       {activeRightTab === 'subtitles' && (
         <>
+          <div className="panel-tools">
+            <button
+              type="button"
+              className={`panel-tool-btn${find.open ? ' active' : ''}`}
+              onClick={() => setFind((f) => (f.open ? { ...f, open: false } : { ...f, open: true, focusTick: f.focusTick + 1 }))}
+              title={tr('findOpen')}
+            >
+              <IconSearch size={13} />
+            </button>
+            <button
+              type="button"
+              className={`panel-tool-btn cps-summary${flaggedIds.length ? ' has-warnings' : ''}`}
+              onClick={goToNextWarning}
+              disabled={!flaggedIds.length}
+              title={flaggedIds.length ? tr('cpsWarnCount').replace('{n}', String(flaggedIds.length)) : tr('cpsNoWarnings')}
+            >
+              <IconGauge size={13} />
+              <span>{flaggedIds.length}</span>
+            </button>
+            <button
+              type="button"
+              className={`panel-tool-btn${showCpsSettings ? ' active' : ''}`}
+              onClick={() => setShowCpsSettings((v) => !v)}
+              title={tr('cpsSettings')}
+              aria-expanded={showCpsSettings}
+            >
+              <IconSliders size={13} />
+            </button>
+          </div>
+          {showCpsSettings && <ReadingSpeedSettings />}
+          {find.open && (
+            <FindReplaceBar
+              opts={findOpts}
+              setOpts={setFindOpts}
+              showReplace={find.replace}
+              onToggleReplace={() => setFind((f) => ({ ...f, replace: !f.replace, focusTick: f.replace ? f.focusTick : f.focusTick + 1 }))}
+              focusTick={find.focusTick}
+              onClose={closeFind}
+              addToast={addToast}
+              onMatchesChange={setFindMatchList}
+            />
+          )}
           <div className="panel-body" id="subtitle-list">
             {subtitles.length === 0 ? (
               <div className="panel-empty">
@@ -155,6 +250,9 @@ export default function SubtitlePanel({ addToast }) {
                   index={idx}
                   isSelected={sub.id === selectedId && selectedTrackType === 'subtitle'}
                   language={language}
+                  speed={speeds.get(sub.id)}
+                  readingSpeed={readingSpeed}
+                  findHit={findHits.has(sub.id)}
                   onSelect={() => selectSubtitle(sub.id)}
                   onDeselect={deselectSubtitle}
                   onUpdate={(patch, opts) => updateSubtitle(sub.id, patch, opts)}
@@ -317,7 +415,10 @@ function toHexColor(colorStr, defaultHex = '#000000') {
 
 // ─── Single Subtitle Item Component (Studio 7 Sections) ──────────────────────
 
-function SubtitleItem({ sub, index, isSelected, language, onSelect, onDeselect, onUpdate, onDelete, onCopyPrev, onApplyAll }) {
+function SubtitleItem({
+  sub, index, isSelected, language, speed, readingSpeed, findHit,
+  onSelect, onDeselect, onUpdate, onDelete, onCopyPrev, onApplyAll,
+}) {
   const textRef = useRef(null);
   const { setCurrentTime } = useStore();
 
@@ -383,7 +484,7 @@ function SubtitleItem({ sub, index, isSelected, language, onSelect, onDeselect, 
 
   return (
     <div
-      className={`studio-sub-card ${isSelected ? 'selected' : ''}`}
+      className={`studio-sub-card ${isSelected ? 'selected' : ''}${findHit ? ' find-hit' : ''}`}
       id={`sub-item-${sub.id}`}
       // A second click on the open card collapses it (the text box, inspector and timecodes stop the click)
       onClick={() => {
@@ -421,6 +522,15 @@ function SubtitleItem({ sub, index, isSelected, language, onSelect, onDeselect, 
             title="Thời gian kết thúc (hh:mm:ss.ms)"
           />
         </div>
+
+        {speed && (
+          <span
+            className={`sub-cps-badge cps-${speed.level === 'fast' ? 'fast' : speed.level === 'warn' || speed.short ? 'warn' : 'ok'}`}
+            title={describeReadingSpeed(speed, readingSpeed, (k) => t(k, language))}
+          >
+            {speed.short && speed.level === 'ok' ? `${speed.duration.toFixed(1)}s` : `${speed.level === 'ok' ? Math.round(speed.cps) : formatCps(speed.cps)} cps`}
+          </span>
+        )}
 
         <button
           className="btn-icon-danger"

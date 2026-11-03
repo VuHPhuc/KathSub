@@ -375,4 +375,127 @@ function tryUnlink(p) {
   try { fs.unlinkSync(p); } catch (_) { /* ignore */ }
 }
 
-module.exports = { extractAudio, exportSubtitle, burnSubtitles, cancelAll, buildSRT, buildVTT, buildASS, getFfmpegPath };
+// ─── Audio peaks for the timeline waveform ──────────────────────────────────
+
+// Mono 16 kHz is plenty for an amplitude envelope and keeps the pipe at 32 kB per second of video
+const PEAK_SAMPLE_RATE = 16000;
+
+// Folds a stream of s16le chunks into one peak (largest |sample|, 0..32767) per `samplesPerPeak` samples.
+// Chunks may split a sample in two; the odd byte is carried over to the next chunk.
+function createPeakAccumulator(samplesPerPeak) {
+  let out = new Uint16Array(4096);
+  let count = 0;
+  let cur = 0;    // peak of the bucket being filled
+  let inBucket = 0;
+  let carry = null; // one byte left from the previous chunk
+
+  const push = (v) => {
+    if (count === out.length) {
+      const bigger = new Uint16Array(out.length * 2);
+      bigger.set(out);
+      out = bigger;
+    }
+    out[count++] = v;
+  };
+
+  return {
+    write(chunk) {
+      let buf = chunk;
+      if (carry) {
+        buf = Buffer.concat([carry, chunk]);
+        carry = null;
+      }
+      const n = buf.length >> 1;
+      if (buf.length & 1) carry = Buffer.from(buf.subarray(buf.length - 1));
+      if (!n) return;
+      // Int16Array needs an even byte offset; pooled Buffers do not always have one
+      const samples = buf.byteOffset & 1
+        ? new Int16Array(new Uint8Array(buf.subarray(0, n * 2)).buffer)
+        : new Int16Array(buf.buffer, buf.byteOffset, n);
+      for (let i = 0; i < n; i++) {
+        let v = samples[i];
+        if (v < 0) v = v === -32768 ? 32767 : -v;
+        if (v > cur) cur = v;
+        if (++inBucket === samplesPerPeak) {
+          push(cur);
+          cur = 0;
+          inBucket = 0;
+        }
+      }
+    },
+    // The last, partly filled bucket counts too
+    end() {
+      if (inBucket > 0) push(cur);
+      inBucket = 0;
+      cur = 0;
+      return out.slice(0, count);
+    },
+  };
+}
+
+// ffmpeg says this when the file has no audio stream (with `-map 0:a:0?` nothing is left to write)
+const NO_AUDIO_RE = /does not contain any stream|matches no streams|Output file #0 does not contain/i;
+
+// Decodes the first audio stream to mono PCM on stdout (no temp file) and folds it into peaks.
+// → { success: true, peaks: Uint16Array, peaksPerSecond } · { success: true, noAudio: true }
+//   · CANCELLED_RESULT when `signal` aborted (another video was opened) · { success: false, error }
+function decodePeaks(videoPath, { peaksPerSecond = 100, signal } = {}) {
+  return new Promise((resolve) => {
+    if (signal?.aborted) return resolve({ ...CANCELLED_RESULT });
+    const { spawn } = require('child_process');
+    const acc = createPeakAccumulator(Math.round(PEAK_SAMPLE_RATE / peaksPerSecond));
+    let stderrTail = '';
+    let settled = false;
+    let child;
+    try {
+      child = spawn(getFfmpegPath(), [
+        '-hide_banner', '-nostdin', '-loglevel', 'error',
+        '-i', videoPath,
+        '-map', '0:a:0?', '-vn', '-sn', '-dn',
+        // Raw PCM has no timestamps: fill a late start (audio delay, edit list) and timestamp gaps (TS) with
+        // silence from t = 0, so peak i really is at i / peaksPerSecond on the video's clock
+        '-af', 'aresample=async=1:first_pts=0',
+        '-ac', '1', '-ar', String(PEAK_SAMPLE_RATE),
+        '-f', 's16le', '-acodec', 'pcm_s16le', 'pipe:1',
+        // Second, discarded output: the video stream (copied, not decoded). ffmpeg shifts timestamps by the
+        // start of the streams it reads; without the video an MPEG-TS whose audio starts after the picture
+        // would be shifted to the audio's own start and drawn early. With it, t = 0 is where the player starts.
+        '-map', '0:v:0?', '-c', 'copy', '-f', 'null', '-',
+      ], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (err) {
+      return resolve({ success: false, error: err.message });
+    }
+
+    const onAbort = () => {
+      try { child.kill('SIGKILL'); } catch (_) {}
+    };
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      signal?.removeEventListener('abort', onAbort);
+      activeCommands.delete(child);
+      resolve(result);
+    };
+
+    child.stdout.on('data', (chunk) => acc.write(chunk));
+    child.stderr.on('data', (d) => { stderrTail = (stderrTail + d.toString()).slice(-2000); });
+    child.on('error', (err) => finish(signal?.aborted ? { ...CANCELLED_RESULT } : { success: false, error: err.message }));
+    child.on('close', (code) => {
+      if (signal?.aborted) return finish({ ...CANCELLED_RESULT });
+      const peaks = acc.end();
+      if (code === 0) {
+        // Exit 0 with nothing decoded = no audio stream to write
+        return finish(peaks.length ? { success: true, peaks, peaksPerSecond } : { success: true, noAudio: true });
+      }
+      if (NO_AUDIO_RE.test(stderrTail)) return finish({ success: true, noAudio: true });
+      finish({ success: false, error: stderrTail.trim().split(/\r?\n/).pop() || `ffmpeg exited with code ${code}` });
+    });
+    signal?.addEventListener('abort', onAbort, { once: true });
+    activeCommands.add(child); // child.kill('SIGKILL') like a fluent-ffmpeg command: cancelAll() covers it
+  });
+}
+
+module.exports = {
+  extractAudio, exportSubtitle, burnSubtitles, cancelAll, buildSRT, buildVTT, buildASS, getFfmpegPath,
+  decodePeaks, createPeakAccumulator, PEAK_SAMPLE_RATE,
+};

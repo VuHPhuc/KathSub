@@ -532,6 +532,21 @@ ipcMain.handle('burn-subtitles', async (event, { videoPath, subtitles, overlays,
   });
 });
 
+// ─── Timeline waveform (audio peaks, cached in ~/.kathsub/waveforms) ─────────
+// Not a cancellable job: it runs beside transcribe / burn, and asking for another video stops the one before.
+
+let waveformService = null;
+try {
+  waveformService = require('./services/waveform');
+} catch (err) {
+  console.error('[Waveform] Failed to load service:', err.message);
+}
+
+ipcMain.handle('waveform-peaks', async (event, videoPath) => {
+  if (!waveformService) return { success: false, code: 'unavailable', error: 'Waveform service not available' };
+  return waveformService.getPeaks(videoPath);
+});
+
 // ─── Whisper ─────────────────────────────────────────────────────────────────
 
 let whisperService = null;
@@ -573,14 +588,26 @@ ipcMain.handle('transcribe-api', async (event, { audioPath, apiKey, language }) 
   }
 });
 
-ipcMain.handle('transcribe-local', async (event, { audioPath, modelSize, language, includeVocals }) => {
+// accel: hardware acceleration setting 'auto' | 'gpu' | 'cpu' (services/gpu.js)
+ipcMain.handle('transcribe-local', async (event, { audioPath, modelSize, language, includeVocals, accel }) => {
   takeAudio(audioPath);
   if (!whisperService) return { success: false, error: 'Whisper service not available' };
   try {
     return await runJob((signal) =>
-      whisperService.transcribeLocal(audioPath, modelSize, language, (p) => sendTranscribeProgress(event, p), { includeVocals, signal }));
+      whisperService.transcribeLocal(audioPath, modelSize, language, (p) => sendTranscribeProgress(event, p), { includeVocals, signal, accel }));
   } finally {
     removeTempAudio(audioPath);
+  }
+});
+
+// GPU acceleration available on this PC, whether it failed before for a Whisper model size and how fast it measured
+// ({ supported, failed, reason, discrete, speed, autoUsesGpu })
+ipcMain.handle('gpu-status', async (event, modelSize) => {
+  if (!whisperService) return { supported: false };
+  try {
+    return await whisperService.gpuStatus(typeof modelSize === 'string' ? modelSize : '');
+  } catch (err) {
+    return { supported: false, error: err.message };
   }
 });
 

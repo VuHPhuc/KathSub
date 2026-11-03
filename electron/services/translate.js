@@ -114,6 +114,9 @@ async function translateWithNllb(texts, srcLang, tgtLang, onProgress, signal) {
     const { pipeline, env } = await import('@huggingface/transformers');
     env.cacheDir = CACHE_DIR;
     env.allowRemoteModels = true; // small optional files not in NLLB_FILES
+    // CPU on purpose (measured 2026-11-03, RTX 5050 laptop, 50 lines EN→VI): encoder on the GPU (DirectML, fp16)
+    // 96.2 s vs 96.6 s on the CPU — the decoder is all the work; the decoder on DirectML outputs garbage in fp16,
+    // and the 8-bit encoder crashes the process natively on DirectML. See gpu.js.
     nllbPipeline = await pipeline('translation', NLLB_MODEL, { dtype: 'q8' });
   }
 

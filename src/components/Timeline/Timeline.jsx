@@ -12,6 +12,9 @@ import {
   IconSubtitles,
   IconMusic,
 } from '../Icons/StudioIcons';
+import AudioWaveform, { useWaveform } from './AudioWaveform';
+import { t } from '../../locales';
+import { readingSpeedMap, describeReadingSpeed } from '../../utils/readingSpeed';
 
 function formatTimecode(seconds) {
   if (isNaN(seconds) || seconds < 0) seconds = 0;
@@ -37,10 +40,14 @@ export default function Timeline() {
     setCurrentTime, selectSubtitle, selectOverlay,
     updateSubtitle, updateOverlay, deleteSubtitle, deleteOverlay,
     addSubtitleAtTime, addOverlayAtTime, splitAtPlayhead,
+    videoPath, language, readingSpeed,
   } = useStore();
 
   const scrollRef = useRef(null);
   const timelineContentRef = useRef(null);
+  const wave = useWaveform(videoPath);
+  // Reading-speed warnings tint the clips; memoised because the timeline re-renders on every playback frame
+  const speeds = useMemo(() => readingSpeedMap(subtitles, readingSpeed), [subtitles, readingSpeed]);
 
   // Dragging state for clips or handles or playhead
   const [activeDrag, setActiveDrag] = useState(null); // { type: 'move'|'resize-left'|'resize-right'|'playhead', itemType: 'sub'|'ov', id, startMouseX, origStart, origEnd }
@@ -403,7 +410,7 @@ export default function Timeline() {
           <input
             type="range"
             min="20"
-            max="300"
+            max="400"
             value={pixelsPerSecond}
             onChange={(e) => setPixelsPerSecond(Number(e.target.value))}
             className="tl-zoom-slider"
@@ -527,12 +534,16 @@ export default function Timeline() {
                   const realW = ((sub.endTime - sub.startTime) / validDuration) * totalW;
                   const width = Math.max(realW, Math.min(16, nextLeft - left - 1));
                   const isSelected = sub.id === selectedId && selectedTrackType === 'subtitle';
+                  const speed = speeds.get(sub.id);
+                  const speedClass = !speed?.flagged ? '' : speed.level === 'fast' ? ' tl-clip-fast' : ' tl-clip-warn';
+                  const speedTitle = speed?.flagged ? describeReadingSpeed(speed, readingSpeed, (k) => t(k, language)) : '';
 
                   return (
                     <div
                       key={sub.id}
-                      className={`tl-clip tl-clip-sub ${isSelected ? 'tl-clip-selected' : ''}${width < 60 ? ' tl-clip-narrow' : ''}`}
+                      className={`tl-clip tl-clip-sub ${isSelected ? 'tl-clip-selected' : ''}${width < 60 ? ' tl-clip-narrow' : ''}${speedClass}`}
                       style={{ left, width }}
+                      title={speedTitle || undefined}
                       onMouseDown={(e) => {
                         e.stopPropagation();
                         selectSubtitle(sub.id);
@@ -571,7 +582,7 @@ export default function Timeline() {
                       {/* Content */}
                       <div className="tl-clip-body">
                         <span className="tl-clip-tag">💬 SUB</span>
-                        <span className="tl-clip-text" title={sub.text}>
+                        <span className="tl-clip-text" title={speedTitle ? `${sub.text}\n\n${speedTitle}` : sub.text}>
                           {sub.text || '(Chưa có nội dung)'}
                         </span>
                         <span className="tl-clip-duration">
@@ -691,21 +702,14 @@ export default function Timeline() {
               {/* TRACK 4: Audio Track (Green DaVinci-like Waveform) */}
               <div className="tl-track-lane tl-lane-audio" onMouseDown={handleRulerMouseDown}>
                 <div className="tl-audio-waveform-strip" style={{ width: totalW }}>
-                  <div className="tl-audio-wave-bars">
-                    {/* Simulated procedural waveform peaks matching DaVinci timeline */}
-                    {Array.from({ length: Math.min(200, Math.floor(totalW / 8)) }).map((_, i) => {
-                      // Generate pseudo wave pattern
-                      const h = 25 + Math.sin(i * 0.45) * 15 + Math.cos(i * 0.8) * 12 + ((i % 5) * 4);
-                      return (
-                        <div
-                          key={i}
-                          className="tl-wave-bar"
-                          style={{ height: `${Math.min(90, Math.max(15, h))}%` }}
-                        />
-                      );
-                    })}
-                  </div>
-                  <div className="tl-audio-center-line" />
+                  {/* Real peaks of the video's audio, drawn for the visible part only */}
+                  <AudioWaveform
+                    scrollRef={scrollRef}
+                    totalW={totalW}
+                    duration={validDuration}
+                    wave={wave}
+                    language={language}
+                  />
                 </div>
               </div>
             </div>
