@@ -576,6 +576,147 @@ html, body, #root {
   flex-shrink: 0;
 }
 
+/* ── Subtitle list tools: find & replace, reading-speed warnings ───────────── */
+.panel-tools {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  padding: 6px 10px 0;
+  flex-shrink: 0;
+}
+.panel-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 7px;
+  background: transparent;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font-size: 11px;
+  cursor: pointer;
+  transition: all var(--transition);
+}
+.panel-tool-btn:hover:not(:disabled) { color: var(--text-primary); background: var(--bg-surface-hover); }
+.panel-tool-btn:disabled { opacity: 0.45; cursor: default; }
+.panel-tool-btn.active { color: var(--accent); border-color: var(--accent); background: var(--accent-subtle); }
+.panel-tool-btn.cps-summary.has-warnings { color: var(--warning); border-color: rgba(245, 158, 11, 0.5); }
+
+.find-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 6px 10px 0;
+  padding: 8px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  flex-shrink: 0;
+}
+.find-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.find-input {
+  flex: 1;
+  min-width: 0;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font-size: 12px;
+  padding: 5px 8px;
+  outline: none;
+}
+.find-input:focus { border-color: var(--border-focus); }
+.find-input-miss { border-color: rgba(239, 68, 68, 0.6); }
+.find-count {
+  min-width: 44px;
+  text-align: center;
+  font-size: 11px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.find-icon-btn,
+.find-text-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: all var(--transition);
+}
+.find-icon-btn { width: 26px; padding: 0; }
+.find-toggle-replace { font-size: 9px; font-weight: 700; letter-spacing: -0.02em; }
+.find-toggle-replace.active { color: var(--accent-blue); }
+.find-text-btn { padding: 0 8px; font-size: 11px; border-color: var(--border-subtle); white-space: nowrap; }
+.find-icon-btn:hover:not(:disabled),
+.find-text-btn:hover:not(:disabled) { color: var(--text-primary); background: var(--bg-surface-hover); }
+.find-icon-btn:disabled,
+.find-text-btn:disabled { opacity: 0.4; cursor: default; }
+.find-options { flex-wrap: wrap; }
+.find-chip {
+  height: 22px;
+  padding: 0 8px;
+  background: transparent;
+  border: 1px solid var(--border-subtle);
+  border-radius: 99px;
+  color: var(--text-muted);
+  font-size: 10.5px;
+  cursor: pointer;
+  transition: all var(--transition);
+}
+.find-chip:hover { color: var(--text-primary); }
+.find-chip.active { color: var(--accent-blue); border-color: var(--accent-blue); background: rgba(56, 189, 248, 0.08); }
+.find-sep { width: 1px; height: 14px; background: var(--border-strong); margin: 0 2px; }
+.studio-sub-card.find-hit:not(.selected) { border-color: rgba(56, 189, 248, 0.55); }
+
+.cps-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 6px 10px 0;
+  padding: 8px 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  flex-shrink: 0;
+}
+.cps-settings-title { font-size: 11px; font-weight: 600; color: var(--text-secondary); }
+.cps-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.cps-settings-foot { display: flex; align-items: flex-end; gap: 8px; }
+.cps-hint { flex: 1; font-size: 10px; line-height: 1.4; color: var(--text-muted); }
+
+.sub-cps-badge {
+  flex-shrink: 0;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  padding: 1px 5px;
+  border-radius: var(--radius-xs);
+  border: 1px solid transparent;
+  white-space: nowrap;
+  cursor: help;
+}
+.sub-cps-badge.cps-ok { color: var(--text-muted); }
+.sub-cps-badge.cps-warn { color: var(--warning); border-color: rgba(245, 158, 11, 0.45); background: rgba(245, 158, 11, 0.08); }
+.sub-cps-badge.cps-fast { color: var(--danger); border-color: rgba(239, 68, 68, 0.5); background: var(--danger-subtle); }
+
 /* ── Studio Subtitle Card (7 Sections) ────────────────────────────────────────── */
 .studio-sub-card {
   background: var(--bg-surface);
@@ -1465,32 +1606,53 @@ html, body, #root {
   border: 1px solid #059669;
   border-radius: 4px;
   position: relative;
-  overflow: hidden;
+  /* clip, not hidden: overflow hidden would make the strip a scroll container and break the sticky canvas */
+  overflow: clip;
   display: flex;
   align-items: center;
 }
-.tl-audio-wave-bars {
+/* Canvas the size of the visible area, pinned while the strip scrolls under it (AudioWaveform.jsx) */
+.tl-wave-view {
+  position: sticky;
+  left: 0;
+  flex: none;
+  align-self: stretch;
+  overflow: hidden;
+}
+.tl-wave-canvas {
   position: absolute;
   inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: space-around;
-  padding: 0 4px;
+  width: 100%;
+  height: 100%;
+  display: block;
 }
-.tl-wave-bar {
-  width: 2px;
-  background: #10b981;
-  border-radius: 1px;
-  opacity: 0.8;
-}
-.tl-audio-center-line {
+.tl-wave-status {
   position: absolute;
-  left: 0;
-  right: 0;
+  left: 8px;
   top: 50%;
-  height: 1px;
-  background: rgba(16, 185, 129, 0.35);
+  transform: translateY(-50%);
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: rgba(13, 38, 30, 0.85);
+  color: #6ee7b7;
+  font-size: 10px;
+  white-space: nowrap;
+  pointer-events: none;
 }
+.tl-wave-loading { animation: tl-wave-pulse 1.4s ease-in-out infinite; }
+@keyframes tl-wave-pulse { 50% { opacity: 0.45; } }
+
+/* Reading-speed warnings on subtitle clips (utils/readingSpeed.js) */
+.tl-clip-sub.tl-clip-warn {
+  background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 60%, #b45309 100%);
+  border-color: #f59e0b;
+}
+.tl-clip-sub.tl-clip-fast {
+  background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 50%, #b91c1c 100%);
+  border-color: #ef4444;
+}
+.tl-clip-sub.tl-clip-warn.tl-clip-selected,
+.tl-clip-sub.tl-clip-fast.tl-clip-selected { border-color: #ffffff; }
 
 /* ── Overlays Tab Styles ── */
 .overlay-panel-content {

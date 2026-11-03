@@ -47,6 +47,11 @@ const VISION_MODEL = 'qwen2.5vl:3b';
 // Video genres the Ollama prompt knows (electron/services/translate.js GENRE_RULES)
 const GENRES = ['general', 'gaming', 'anime', 'adult', 'meme'];
 
+// Hardware acceleration for the local models (electron/services/gpu.js)
+const ACCEL_MODES = ['auto', 'gpu', 'cpu'];
+// 197 → "0.2 s", 25431 → "25.4 s"; unknown → "?"
+const formatSeconds = (ms) => (Number.isFinite(ms) ? `${(ms / 1000).toFixed(1)} s` : '?');
+
 export default function AutoTranscribe({ addToast }) {
   const { videoPath, setShowAutoPanel, setSubtitles, subtitleStyle, language: uiLang, subtitles: currentSubs } = useStore();
 
@@ -76,6 +81,8 @@ export default function AutoTranscribe({ addToast }) {
   const [includeVocals, setIncludeVocals] = useState(saved.includeVocals);
   const [review,     setReview]     = useState(saved.review);
   const [genre,      setGenre]      = useState(saved.genre ?? 'general'); // steers Ollama's slang / jargon
+  const [accel,      setAccel]      = useState(ACCEL_MODES.includes(saved.accel) ? saved.accel : 'auto');
+  const [gpuStatus,  setGpuStatus]  = useState(null); // { supported, failed, reason } from the main process
   const [setupBusy,  setSetupBusy]  = useState(false); // Ollama install / start / pull in progress
   const [cacheBusy,  setCacheBusy]  = useState(false); // a model is being deleted from the cache
   const [step,       setStep]       = useState('');
@@ -107,10 +114,18 @@ export default function AutoTranscribe({ addToast }) {
   // Subscribe to transcribe/translate progress events
   useEffect(() => {
     const unsub = window.electron.on('transcribe-progress', (data) => {
-      setProgress({ message: data.message ?? '', percent: data.percent ?? 0 });
+      setProgress({ message: data.message ?? '', percent: data.percent ?? 0, device: data.device });
     });
     return unsub;
   }, []);
+
+  // Whether the GPU works here for the chosen model (asked again after each job: a job can find it broken)
+  useEffect(() => {
+    if (running) return undefined;
+    let live = true;
+    window.electron.gpuStatus?.(modelSize).then((res) => live && res && setGpuStatus(res)).catch(() => {});
+    return () => { live = false; };
+  }, [running, modelSize]);
 
   // Check whether Ollama is installed / running and which models it has (again after a model is deleted)
   const refreshOllama = useCallback(() => {
@@ -130,8 +145,13 @@ export default function AutoTranscribe({ addToast }) {
   useEffect(() => refreshOllama(), [refreshOllama]);
 
   useEffect(() => {
-    savePref('transcribeOptions', { jobMode, existingSrcLang, transcribeMode, ocrLang, ocrRegion, ocrEngine, ocrModel, modelSize, subLang, targetLang, engine, outputMode, ollamaModel, includeVocals, review, genre });
-  }, [jobMode, existingSrcLang, transcribeMode, ocrLang, ocrRegion, ocrEngine, ocrModel, modelSize, subLang, targetLang, engine, outputMode, ollamaModel, includeVocals, review, genre]);
+    savePref('transcribeOptions', { jobMode, existingSrcLang, transcribeMode, ocrLang, ocrRegion, ocrEngine, ocrModel, modelSize, subLang, targetLang, engine, outputMode, ollamaModel, includeVocals, review, genre, accel });
+  }, [jobMode, existingSrcLang, transcribeMode, ocrLang, ocrRegion, ocrEngine, ocrModel, modelSize, subLang, targetLang, engine, outputMode, ollamaModel, includeVocals, review, genre, accel]);
+
+  // The GPU failed and the job finished on the CPU: say so once (the next job in Auto goes straight to the CPU)
+  const noteGpuFallback = (res) => {
+    if (res?.gpuFallback) addToast(`${t('gpuFallback', uiLang)} ${res.gpuFallback}`, 'warning');
+  };
 
   // Download the recommended vision model for OCR (progress comes on the Ollama setup channel)
   useEffect(() => {
@@ -256,8 +276,9 @@ export default function AutoTranscribe({ addToast }) {
 
         result = transcribeMode === 'cloud'
           ? await window.electron.transcribeApi({ audioPath: audioResult.audioPath, apiKey: apiKey.trim(), language: subLang })
-          : await window.electron.transcribeLocal({ audioPath: audioResult.audioPath, modelSize, language: subLang, includeVocals });
+          : await window.electron.transcribeLocal({ audioPath: audioResult.audioPath, modelSize, language: subLang, includeVocals, accel });
         checkCancelled(result);
+        noteGpuFallback(result);
         if (!result.success) throw new Error(errorMessage(result, uiLang));
         if (!result.subtitles.length) throw new Error(t('noSpeech', uiLang));
       }
@@ -504,6 +525,42 @@ export default function AutoTranscribe({ addToast }) {
             </div>
           )}
 
+          {transcribeMode === 'local' && (
+            <div className="at-field">
+              <span className="at-label">{t('accel', uiLang)}</span>
+              <div className="segmented-btn-group at-seg">
+                {ACCEL_MODES.map((m) => (
+                  <button
+                    key={m}
+                    className={`seg-btn${accel === m ? ' active' : ''}`}
+                    id={`tab-accel-${m}`}
+                    onClick={() => setAccel(m)}
+                    disabled={running || (m === 'gpu' && gpuStatus?.supported === false)}
+                  >
+                    {t(`accel_${m}`, uiLang)}
+                  </button>
+                ))}
+              </div>
+              <div className="at-hint">
+                {gpuStatus?.supported === false
+                  ? t('accelUnsupported', uiLang)
+                  : gpuStatus?.failed && accel === 'auto'
+                    ? t('accelFailed', uiLang)
+                    : accel === 'auto' && gpuStatus?.autoUsesGpu && gpuStatus?.discrete === false
+                      ? t('accelNoDiscrete', uiLang)
+                      : accel === 'auto' && gpuStatus?.speed?.fast === false
+                        ? t('accelSlow', uiLang)
+                        : t('accelNote', uiLang)}
+                {/* What the GPU self-test measured for this model (shown once it has run) */}
+                {gpuStatus?.speed && accel !== 'cpu' && (
+                  <> {t('accelSpeed', uiLang)
+                    .replace('{gpu}', () => (gpuStatus.speed.gpuMs != null ? formatSeconds(gpuStatus.speed.gpuMs) : `> ${formatSeconds(gpuStatus.speed.slowerThanMs)}`))
+                    .replace('{cpu}', () => formatSeconds(gpuStatus.speed.cpuMs ?? gpuStatus.speed.cpuEstMs))}</>
+                )}
+              </div>
+            </div>
+          )}
+
           <div className="at-hint">
             {localLang && <>{t('animeModelNote', uiLang)} </>}
             {ocrMode ? t('ocrNote', uiLang) : transcribeMode === 'local' ? t('localNote', uiLang) : t('cloudNote', uiLang)}
@@ -718,7 +775,11 @@ export default function AutoTranscribe({ addToast }) {
         {/* Progress */}
         {running && (
           <div className="at-progress">
-            <div className="at-progress-step">{step}</div>
+            <div className="at-progress-step">
+              {step}
+              {/* Where the local model actually runs (after a GPU failure this turns to CPU) */}
+              {progress.device && <> · {t(`accel_${progress.device}`, uiLang)}</>}
+            </div>
             <div className="at-progress-label">{cancelling ? t('cancelling', uiLang) : progress.message}</div>
             <div className="tb-prog-outer at-progress-bar">
               <div className="tb-prog-inner" style={{ width: `${progress.percent}%` }} />

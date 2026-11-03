@@ -144,6 +144,18 @@ export default function VideoPlayer({ addToast }) {
     updateDims();
   }, [setVideoDuration, updateDims]);
 
+  // loadDocument resets the duration to 0 every time a document is loaded. Opening the SAME video again
+  // ("Không lưu", restoring a project of the open video) keeps the same src, so the element fires no new
+  // loadedmetadata / canplay and the timeline would wait forever: take the duration the element already
+  // has, and go back to the start like a fresh load.
+  const docGeneration = useStore((s) => s.docGeneration);
+  useEffect(() => {
+    const vid = videoRef.current;
+    if (!vid || vid.readyState < 1) return; // still loading: loadedmetadata will come
+    if (vid.currentTime !== 0) vid.currentTime = 0;
+    handleLoadedMetadata();
+  }, [docGeneration, handleLoadedMetadata]);
+
   const handleError = useCallback((e) => {
     const vid = videoRef.current;
     console.error('[Video Error]:', vid?.error, e);
@@ -267,6 +279,8 @@ export default function VideoPlayer({ addToast }) {
           className="video-element"
           onTimeUpdate={handleTimeUpdate}
           onLoadedMetadata={handleLoadedMetadata}
+          // Duration unknown (Infinity / NaN) at loadedmetadata and known later: take it when it arrives
+          onDurationChange={handleLoadedMetadata}
           onCanPlay={handleCanPlay}
           onError={handleError}
           onPlay={handlePlay}

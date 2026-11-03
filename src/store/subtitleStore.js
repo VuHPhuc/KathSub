@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { loadPref, savePref } from '../utils/prefs';
+import { DEFAULT_READING_SPEED, sanitizeReadingSpeed } from '../utils/readingSpeed';
 import {
   emptyHistory, recordChange, undoStep, redoStep, breakCoalescing, beginGesture, endGesture,
 } from './history';
@@ -200,12 +201,20 @@ const useStore = create((set, get) => ({
   },
 
   // ── Timeline & View Settings ───────────────────────────────────────────────
-  pixelsPerSecond: 80, // Zoom level (20 to 300)
+  pixelsPerSecond: 80, // Zoom level (20 to 400)
   setPixelsPerSecond: (pps) => set({ pixelsPerSecond: Math.max(20, Math.min(400, pps)) }),
   snapEnabled: true,
   toggleSnap: () => set((s) => ({ snapEnabled: !s.snapEnabled })),
   activeRightTab: 'subtitles', // 'subtitles' | 'overlays' | 'style'
   setActiveRightTab: (tab) => set({ activeRightTab: tab }),
+
+  // Reading-speed limits (badges in the panel, tint on timeline clips); a user setting, not part of the document
+  readingSpeed: sanitizeReadingSpeed(loadPref('readingSpeed', DEFAULT_READING_SPEED)),
+  setReadingSpeed: (patch) => {
+    const readingSpeed = sanitizeReadingSpeed({ ...get().readingSpeed, ...patch });
+    savePref('readingSpeed', readingSpeed);
+    set({ readingSpeed });
+  },
 
   // ── Subtitles ──────────────────────────────────────────────────────────────
   subtitles: [],

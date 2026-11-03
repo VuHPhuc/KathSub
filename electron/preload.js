@@ -41,9 +41,15 @@ contextBridge.exposeInMainWorld('electron', {
   exportSubtitle: (data)      => ipcRenderer.invoke('export-subtitle', data),
   burnSubtitles:  (data)      => ipcRenderer.invoke('burn-subtitles', data),
 
+  // Timeline waveform: { success, peaksPerSecond, data: Uint8Array of LE Uint16 peaks } | { success, noAudio }
+  // Asking for another video stops the job in progress (it answers { cancelled: true })
+  waveformPeaks:  (videoPath) => ipcRenderer.invoke('waveform-peaks', videoPath),
+
   // Whisper
   transcribeApi:   (data) => ipcRenderer.invoke('transcribe-api', data),
   transcribeLocal: (data) => ipcRenderer.invoke('transcribe-local', data),
+  // GPU acceleration for a Whisper model size: { supported, failed, reason }
+  gpuStatus:       (modelSize) => ipcRenderer.invoke('gpu-status', modelSize),
 
   // OCR: read subtitles burned into the video picture
   ocrVideo:         (data) => ipcRenderer.invoke('ocr-video', data),
