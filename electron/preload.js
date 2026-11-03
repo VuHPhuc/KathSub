@@ -25,6 +25,17 @@ contextBridge.exposeInMainWorld('electron', {
   importSubtitle:   ()     => ipcRenderer.invoke('import-subtitle'),
   saveVideoFile:    (name) => ipcRenderer.invoke('save-video-file', name),
 
+  // Project files: main shows the dialogs and only writes to paths a dialog returned (or its fixed autosave path)
+  saveProject:   (data) => ipcRenderer.invoke('project-save', data),
+  openProject:   ()     => ipcRenderer.invoke('project-open'),
+  autosaveWrite: (doc)  => ipcRenderer.invoke('autosave-write', doc),
+  // Previous sessions' unsaved work (moved aside at start-up); delete takes the id from the list, never a path
+  recoveryList:   ()    => ipcRenderer.invoke('recovery-list'),
+  recoveryDelete: (id)  => ipcRenderer.invoke('recovery-delete', id),
+  autosaveClear: ()     => ipcRenderer.invoke('autosave-clear'),
+  // Reply to 'app-closing' once the last autosave is written; main closes the window then (or after a timeout)
+  closeFlushDone: ()    => ipcRenderer.send('close-flush-done'),
+
   // FFmpeg
   extractAudio:   (videoPath) => ipcRenderer.invoke('extract-audio', videoPath),
   exportSubtitle: (data)      => ipcRenderer.invoke('export-subtitle', data),
@@ -63,7 +74,7 @@ contextBridge.exposeInMainWorld('electron', {
 
   // Event subscriptions
   on(channel, callback) {
-    const allowed = ['burn-progress', 'transcribe-progress', 'ollama-setup-progress', 'window-state', 'update-status'];
+    const allowed = ['burn-progress', 'transcribe-progress', 'ollama-setup-progress', 'window-state', 'update-status', 'app-closing'];
     if (!allowed.includes(channel)) return () => {};
     const fn = (_event, ...args) => callback(...args);
     ipcRenderer.on(channel, fn);

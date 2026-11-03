@@ -1,5 +1,7 @@
 import React, { useRef } from 'react';
-import useStore, { DEFAULT_BOX_WIDTH, BOX_WIDTH_MIN, BOX_WIDTH_MAX } from '../../store/subtitleStore';
+import useStore, {
+  DEFAULT_BOX_WIDTH, BOX_WIDTH_MIN, BOX_WIDTH_MAX, TYPING, startDragGesture,
+} from '../../store/subtitleStore';
 import { t } from '../../locales';
 import {
   IconSubtitles,
@@ -155,7 +157,7 @@ export default function SubtitlePanel({ addToast }) {
                   language={language}
                   onSelect={() => selectSubtitle(sub.id)}
                   onDeselect={deselectSubtitle}
-                  onUpdate={(patch) => updateSubtitle(sub.id, patch)}
+                  onUpdate={(patch, opts) => updateSubtitle(sub.id, patch, opts)}
                   onDelete={() => deleteSubtitle(sub.id)}
                   onCopyPrev={() => handleCopyFromPrev(sub.id)}
                   onApplyAll={() => handleApplyToAll(sub.id)}
@@ -254,7 +256,7 @@ export default function SubtitlePanel({ addToast }) {
           {selectedOverlayId && (
             <OverlayInspector
               overlay={overlays.find((o) => o.id === selectedOverlayId)}
-              onUpdate={(patch) => updateOverlay(selectedOverlayId, patch)}
+              onUpdate={(patch, opts) => updateOverlay(selectedOverlayId, patch, opts)}
               onDelete={() => deleteOverlay(selectedOverlayId)}
             />
           )}
@@ -445,7 +447,7 @@ function SubtitleItem({ sub, index, isSelected, language, onSelect, onDeselect, 
         ref={textRef}
         className="studio-textarea"
         value={sub.text}
-        onChange={(e) => onUpdate({ text: e.target.value })}
+        onChange={(e) => onUpdate({ text: e.target.value }, TYPING)}
         placeholder="Nhập nội dung phụ đề..."
         rows={2}
         onClick={(e) => e.stopPropagation()}
@@ -504,7 +506,7 @@ function SubtitleItem({ sub, index, isSelected, language, onSelect, onDeselect, 
                 value={sub.fontSize || 24}
                 min={12}
                 max={96}
-                onChange={(e) => onUpdate({ fontSize: parseInt(e.target.value) || 24 })}
+                onChange={(e) => onUpdate({ fontSize: parseInt(e.target.value) || 24 }, TYPING)}
                 title="Cỡ chữ (px)"
               />
               <div className="segmented-btn-group" style={{ flex: 1 }}>
@@ -538,7 +540,9 @@ function SubtitleItem({ sub, index, isSelected, language, onSelect, onDeselect, 
                 max={BOX_WIDTH_MAX}
                 step="1"
                 value={sub.boxWidth ?? DEFAULT_BOX_WIDTH}
-                onChange={(e) => onUpdate({ boxWidth: parseInt(e.target.value, 10) })}
+                // Dragging the thumb = one undo step; arrow keys on it coalesce like typing
+                onMouseDown={startDragGesture}
+                onChange={(e) => onUpdate({ boxWidth: parseInt(e.target.value, 10) }, TYPING)}
               />
               <span>{sub.boxWidth ?? DEFAULT_BOX_WIDTH}%</span>
             </div>
@@ -695,7 +699,8 @@ function OverlayInspector({ overlay, onUpdate, onDelete }) {
           max="3.5"
           step="0.1"
           value={overlay.scale || 1.2}
-          onChange={(e) => onUpdate({ scale: parseFloat(e.target.value) })}
+          onMouseDown={startDragGesture}
+          onChange={(e) => onUpdate({ scale: parseFloat(e.target.value) }, TYPING)}
         />
         <span>{(overlay.scale || 1.2).toFixed(1)}x</span>
       </div>
@@ -709,7 +714,8 @@ function OverlayInspector({ overlay, onUpdate, onDelete }) {
           max="1.0"
           step="0.05"
           value={overlay.opacity ?? 1}
-          onChange={(e) => onUpdate({ opacity: parseFloat(e.target.value) })}
+          onMouseDown={startDragGesture}
+          onChange={(e) => onUpdate({ opacity: parseFloat(e.target.value) }, TYPING)}
         />
         <span>{Math.round((overlay.opacity ?? 1) * 100)}%</span>
       </div>

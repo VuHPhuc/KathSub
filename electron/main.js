@@ -23,6 +23,22 @@ protocol.registerSchemesAsPrivileged([
 
 let mainWindow = null;
 
+// How long closing the window may wait for the renderer's last autosave (a hung renderer must not block it)
+const CLOSE_FLUSH_MS = 2000;
+
+// One running instance: two windows would share one autosave file, and the second would offer the first
+// one's live work as a "crashed session" and could delete it. A second launch focuses the first window.
+const isPrimaryInstance = app.requestSingleInstanceLock();
+if (!isPrimaryInstance) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (!mainWindow) return;
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.focus();
+  });
+}
+
 let updaterService = null;
 try {
   updaterService = require('./services/updater');
@@ -92,10 +108,32 @@ function createWindow() {
 
   mainWindow.on('maximize',   () => mainWindow?.webContents.send('window-state', 'maximized'));
   mainWindow.on('unmaximize', () => mainWindow?.webContents.send('window-state', 'normal'));
-  mainWindow.on('close', () => {
+  // Before the window goes, the renderer writes its pending autosave (dirty work from the last few seconds,
+  // before the 3 s debounce fired), so the next start can offer it. Never holds the close longer than the timeout.
+  let flushedForClose = false;
+  mainWindow.on('close', (event) => {
     if (ffmpegService && typeof ffmpegService.cancelAll === 'function') {
       ffmpegService.cancelAll();
     }
+    const win = mainWindow;
+    if (flushedForClose || !win || win.webContents.isDestroyed()) return;
+    event.preventDefault();
+    flushedForClose = true;
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      ipcMain.removeListener('close-flush-done', onDone);
+      if (!win.isDestroyed()) win.close();
+    };
+    const onDone = (e) => {
+      if (e.sender !== win.webContents) return;
+      autosaveWriting.then(finish, finish); // the write the renderer started has to land first
+    };
+    const timer = setTimeout(finish, CLOSE_FLUSH_MS);
+    ipcMain.on('close-flush-done', onDone);
+    win.webContents.send('app-closing');
   });
   mainWindow.on('closed',     () => { mainWindow = null; });
 }
@@ -116,6 +154,7 @@ process.on('uncaughtException', (err) => {
 
 // Register media:// protocol for serving local video files with byte-range streaming (HTTP 206 Partial Content)
 app.whenReady().then(() => {
+  if (!isPrimaryInstance) return; // quitting: the first instance's window has the focus
   protocol.handle('media', async (request) => {
     try {
       let raw = request.url.replace(/^media:\/\/local\//i, '').replace(/^media:\/\//i, '');
@@ -276,6 +315,156 @@ ipcMain.handle('save-video-file', async (event, defaultName) => {
     console.error('[save-video-file] Error:', err);
     return null;
   }
+});
+
+// ─── Project files (.kathsub) & autosave ─────────────────────────────────────
+// The renderer sends the document and, for "Save", the path it got back from an earlier save/open. Main only
+// writes to paths a dialog returned in this session (or the fixed autosave path), never to an arbitrary one.
+
+const projectFile = require('./services/projectFile');
+const approvedProjectPaths = new Set();
+const autosavePath = () => path.join(app.getPath('userData'), `autosave.${projectFile.EXTENSION}`);
+const PROJECT_FILTERS = [{ name: 'KathSub Project', extensions: [projectFile.EXTENSION] }];
+
+// An autosave still being written when a save deletes the file would bring it back; deletes wait for it
+let autosaveWriting = Promise.resolve();
+
+async function removeAutosave() {
+  await autosaveWriting;
+  await fs.promises.unlink(autosavePath()).catch((err) => {
+    if (err.code !== 'ENOENT') console.warn('[autosave] Could not delete:', err.message);
+  });
+}
+
+// { doc: { videoPath, subtitles, overlays }, filePath?, saveAs?, lang? } → { success, filePath } | { canceled } | { success: false, code }
+ipcMain.handle('project-save', async (event, { doc, filePath, saveAs, lang } = {}) => {
+  try {
+    if (!projectFile.isDocument(doc)) return { success: false, code: 'badData', error: 'Invalid document' };
+    let target = filePath ? path.resolve(filePath) : null;
+    if (saveAs || !target || !approvedProjectPaths.has(target)) {
+      const base = target
+        ? path.basename(target)
+        : `${path.basename(doc.videoPath || 'project').replace(/\.[^.]+$/, '')}.${projectFile.EXTENSION}`;
+      const result = await dialog.showSaveDialog(BrowserWindow.fromWebContents(event.sender), {
+        title: 'Lưu dự án KathSub',
+        defaultPath: target ? path.join(path.dirname(target), base) : base,
+        filters: PROJECT_FILTERS,
+      });
+      if (result.canceled || !result.filePath) return { success: false, canceled: true };
+      target = path.resolve(result.filePath);
+      if (path.extname(target).toLowerCase() !== `.${projectFile.EXTENSION}`) {
+        // "x.txt" typed in the dialog: the dialog only asked about overwriting x.txt, not the file we write
+        target += `.${projectFile.EXTENSION}`;
+        if (fs.existsSync(target)) {
+          const vi = lang !== 'en'; // main has no access to src/locales; the renderer sends its UI language
+          const { response } = await dialog.showMessageBox(BrowserWindow.fromWebContents(event.sender), {
+            type: 'warning',
+            buttons: vi ? ['Ghi đè', 'Hủy'] : ['Replace', 'Cancel'],
+            defaultId: 1,
+            cancelId: 1,
+            title: 'KathSub',
+            message: vi ? `${path.basename(target)} đã tồn tại. Ghi đè?` : `${path.basename(target)} already exists. Replace it?`,
+          });
+          if (response !== 0) return { success: false, canceled: true };
+        }
+      }
+    }
+    const res = await projectFile.writeProjectFile(target, projectFile.buildProject(doc, app.getVersion()));
+    if (!res.success) return res;
+    approvedProjectPaths.add(target);
+    // This session's work is saved for real. Recovery files from earlier sessions are not touched.
+    await removeAutosave();
+    return { success: true, filePath: target };
+  } catch (err) {
+    console.error('[project-save] Error:', err);
+    return { success: false, code: 'write', detail: err.code || err.message, error: err.message };
+  }
+});
+
+// → { success, filePath, project, videoExists } | { canceled } | { success: false, code }
+ipcMain.handle('project-open', async (event) => {
+  try {
+    const result = await dialog.showOpenDialog(BrowserWindow.fromWebContents(event.sender), {
+      title: 'Mở dự án KathSub',
+      properties: ['openFile'],
+      filters: PROJECT_FILTERS,
+    });
+    if (result.canceled || result.filePaths.length === 0) return { success: false, canceled: true };
+    const filePath = path.resolve(result.filePaths[0]);
+    const res = await projectFile.readProjectFile(filePath);
+    if (!res.success) return res;
+    approvedProjectPaths.add(filePath);
+    return { ...res, filePath };
+  } catch (err) {
+    console.error('[project-open] Error:', err);
+    return { success: false, code: 'read', detail: err.code || err.message, error: err.message };
+  }
+});
+
+// Crash recovery: the renderer sends the document a few seconds after each change; the path is fixed here
+ipcMain.handle('autosave-write', async (event, doc) => {
+  if (!projectFile.isDocument(doc)) return { success: false, code: 'badData' };
+  const write = autosaveWriting.then(() => projectFile.writeProjectFile(autosavePath(), projectFile.buildProject(doc, app.getVersion())));
+  autosaveWriting = write.catch(() => {});
+  return write;
+});
+
+// ── Recovery files ──
+// autosave.kathsub only ever holds the work of the running session. At start-up whatever a previous session
+// left there (crash, or closed with unsaved work) is moved to its own autosave-recovery-<time>.kathsub, so
+// the new session can autosave from its first edit without touching it. A recovery file is deleted only by
+// "Discard" or a successful restore of that file; project saves and autosaves never touch it. Several can
+// exist (each restore that was cancelled stays), hence the time in the name: none ever overwrites another.
+const RECOVERY_RE = new RegExp(`^autosave-recovery-\\d+\\.${projectFile.EXTENSION}$`);
+const recoveryPath = (id) => path.join(app.getPath('userData'), id);
+// Only files that can never be opened are deleted at start-up; anything else is kept
+const RECOVERY_DAMAGED = new Set(['invalidJson', 'notProject', 'badData']);
+
+// → [{ id, project, videoExists }] oldest first. id is a file name; the renderer only ever hands it back.
+ipcMain.handle('recovery-list', async () => {
+  const dir = app.getPath('userData');
+  try {
+    await autosaveWriting;
+    if (fs.existsSync(autosavePath())) {
+      let id = `autosave-recovery-${Date.now()}.${projectFile.EXTENSION}`;
+      for (let n = 1; fs.existsSync(recoveryPath(id)); n++) id = `autosave-recovery-${Date.now() + n}.${projectFile.EXTENSION}`;
+      await fs.promises.rename(autosavePath(), recoveryPath(id));
+    }
+  } catch (err) {
+    console.warn('[recovery] Could not move the last autosave aside:', err.message);
+  }
+  const names = (await fs.promises.readdir(dir).catch(() => [])).filter((n) => RECOVERY_RE.test(n)).sort();
+  const out = [];
+  for (const id of names) {
+    const res = await projectFile.readProjectFile(recoveryPath(id));
+    if (res.success) {
+      out.push({ ...res, id });
+    } else if (RECOVERY_DAMAGED.has(res.code)) {
+      console.warn('[recovery] Damaged, deleting:', id, res.code, res.error);
+      await fs.promises.unlink(recoveryPath(id)).catch(() => {}); // would otherwise be offered on every start
+    } else {
+      // Too large, saved by a newer KathSub, unreadable right now: the work may be fine, so keep the file
+      // (a newer version or the user can still open it) and just don't offer it this time
+      console.warn('[recovery] Kept but not offered:', id, res.code, res.error);
+    }
+  }
+  return out;
+});
+
+// Discard, or restored successfully. Only names matching the recovery pattern: never another file.
+ipcMain.handle('recovery-delete', async (event, id) => {
+  if (typeof id !== 'string' || !RECOVERY_RE.test(id)) return { success: false, code: 'invalidKey' };
+  try {
+    await fs.promises.unlink(recoveryPath(id));
+    return { success: true };
+  } catch (err) {
+    return err.code === 'ENOENT' ? { success: true } : { success: false, code: 'deleteFailed', detail: err.code };
+  }
+});
+
+ipcMain.handle('autosave-clear', async () => {
+  await removeAutosave();
+  return true;
 });
 
 // ─── FFmpeg ──────────────────────────────────────────────────────────────────
