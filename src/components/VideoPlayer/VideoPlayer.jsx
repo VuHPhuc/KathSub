@@ -233,6 +233,8 @@ export default function VideoPlayer({ addToast }) {
   useEffect(() => {
     const handler = (e) => {
       if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.isContentEditable) return;
+      // A prompt is open: Space / Enter belong to its focused button, not to the player
+      if (useStore.getState().unsavedPrompt || document.querySelector('[aria-modal="true"]')) return;
       if (e.code === 'Space') {
         e.preventDefault();
         togglePlayRef.current && togglePlayRef.current();

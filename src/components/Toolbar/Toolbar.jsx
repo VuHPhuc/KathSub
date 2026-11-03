@@ -8,8 +8,14 @@ import {
   IconExport,
   IconFileText,
   IconFileImport,
+  IconUndo,
+  IconRedo,
+  IconSave,
+  IconSaveAs,
+  IconFolderOpen,
 } from '../Icons/StudioIcons';
 import { parseSubtitles } from '../../utils/subtitleParser';
+import { saveProject, openProject, openVideo } from '../../utils/projectActions';
 
 const makeSubId = () => `sub_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
 
@@ -63,7 +69,10 @@ export default function Toolbar({ addToast }) {
     setMode, setShowAutoPanel, toggleLanguage,
     subtitles, overlays, videoDuration,
     isProcessing, processStatus, processProgress, setProcessing,
+    history, undo, redo,
   } = useStore();
+  const canUndo = history.past.length > 0;
+  const canRedo = history.future.length > 0;
 
   const [exportProgress, setExportProgress] = useState(0);
   const [isExporting, setIsExporting] = useState(false);
@@ -214,16 +223,8 @@ export default function Toolbar({ addToast }) {
   // ── Open video file dialog ──────────────────────────────────────────────────
   const handleOpenVideo = async () => {
     if (!window.electron) return;
-    try {
-      const filePath = await window.electron.openVideo();
-      if (filePath) {
-        useStore.getState().setVideo(filePath);
-        addToast('🎬 Đã tải video thành công!', 'success');
-      }
-    } catch (err) {
-      console.error('openVideo toolbar error:', err);
-      addToast('Không thể mở video', 'error');
-    }
+    // Asks to save unsaved changes before the new video replaces them
+    if (await openVideo(addToast)) addToast('🎬 Đã tải video thành công!', 'success');
   };
 
   return (
@@ -252,6 +253,45 @@ export default function Toolbar({ addToast }) {
           {videoName}
         </span>
       )}
+
+      <div className="toolbar-divider" />
+
+      {/* Project file: open / save / save as (shortcuts handled in App.jsx) */}
+      <span className="tb-btn-wrap" title={`${t('openProject', language)} (Ctrl+O)`}>
+        <button className="btn btn-ghost" id="tb-open-project" onClick={() => openProject(addToast)} disabled={isProcessing}>
+          <IconFolderOpen size={15} />
+          <span>{t('openProject', language)}</span>
+        </button>
+      </span>
+      <span className="tb-btn-wrap" title={hasVideo ? `${t('saveProject', language)} (Ctrl+S)` : t('projectNeedVideo', language)}>
+        <button className="btn btn-ghost" id="tb-save-project" onClick={() => saveProject({}, addToast)} disabled={!hasVideo}>
+          <IconSave size={15} />
+          <span>{t('saveProject', language)}</span>
+        </button>
+      </span>
+      <span className="tb-btn-wrap" title={hasVideo ? `${t('saveProjectAs', language)} (Ctrl+Shift+S)` : t('projectNeedVideo', language)}>
+        <button
+          className="btn btn-ghost tb-icon-btn"
+          id="tb-save-project-as"
+          aria-label={t('saveProjectAs', language)}
+          onClick={() => saveProject({ saveAs: true }, addToast)}
+          disabled={!hasVideo}
+        >
+          <IconSaveAs size={15} />
+        </button>
+      </span>
+
+      {/* Undo / redo of subtitle & icon edits */}
+      <span className="tb-btn-wrap" title={`${t('undo', language)} (Ctrl+Z)`}>
+        <button className="btn btn-ghost tb-icon-btn" id="tb-undo" aria-label={t('undo', language)} onClick={undo} disabled={!canUndo}>
+          <IconUndo size={15} />
+        </button>
+      </span>
+      <span className="tb-btn-wrap" title={`${t('redo', language)} (Ctrl+Y / Ctrl+Shift+Z)`}>
+        <button className="btn btn-ghost tb-icon-btn" id="tb-redo" aria-label={t('redo', language)} onClick={redo} disabled={!canRedo}>
+          <IconRedo size={15} />
+        </button>
+      </span>
 
       <div className="toolbar-divider" />
 

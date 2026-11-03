@@ -137,6 +137,15 @@ export default function Timeline() {
     return time;
   }, [snapEnabled, pixelsPerSecond, videoDuration, subtitles, overlays]);
 
+  // A clip move / resize is one undo step from mousedown to mouseup, however long the mouse rests. Keyed on
+  // activeDrag alone: the drag effect below re-runs on every move (its callbacks follow the subtitles).
+  useEffect(() => {
+    if (!activeDrag || activeDrag.type === 'playhead') return undefined;
+    const { beginGesture, endGesture } = useStore.getState();
+    beginGesture();
+    return endGesture;
+  }, [activeDrag]);
+
   // ── Mouse Drag handling ───────────────────────────────────────────────────
   useEffect(() => {
     if (!activeDrag) return;
@@ -290,6 +299,9 @@ export default function Timeline() {
   useEffect(() => {
     const onKeyDown = (e) => {
       if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return; // Ctrl+S is "save project" (App.jsx), not split
+      // A prompt is open: Delete must not remove a line behind "save changes?" (the answer would save without it)
+      if (useStore.getState().unsavedPrompt || document.querySelector('[aria-modal="true"]')) return;
       if (e.key === 's' || e.key === 'S') {
         splitAtPlayhead();
       } else if (e.key === 'Delete' || e.key === 'Backspace') {

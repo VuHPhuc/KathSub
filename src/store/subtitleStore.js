@@ -1,5 +1,8 @@
 import { create } from 'zustand';
 import { loadPref, savePref } from '../utils/prefs';
+import {
+  emptyHistory, recordChange, undoStep, redoStep, breakCoalescing, beginGesture, endGesture,
+} from './history';
 
 // Style fields a subtitle carries; the last style the user set is remembered for new subtitles
 export const STYLE_KEYS = [
@@ -46,6 +49,68 @@ function pickStyle(sub) {
   return style;
 }
 
+// Pass as the last argument of updateSubtitle / updateOverlay from text and number fields: a typing run
+// within the coalescing window is one undo step. Without it every call is its own step (clicks, toggles,
+// selects, colour picks), unless it happens inside a mouse drag (startDragGesture).
+export const TYPING = { coalesce: true };
+
+// True when applying patch to item would change nothing (a preset already applied, the same font picked again)
+const isNoop = (item, patch) => Object.keys(patch).every((k) => Object.is(item[k], patch[k]));
+
+// Events that end a drag. pointer* and visibilitychange cover the cases where mouseup never arrives
+// (pointer capture lost, window hidden mid-drag); a stale gesture also ends at the next unrelated edit.
+const GESTURE_END_EVENTS = ['mouseup', 'pointerup', 'pointercancel', 'blur'];
+let gestureCleanup = null;
+
+// Call on mousedown of anything draggable that edits the document: every update until mouseup (or the window
+// losing focus) is one undo step, however long the mouse rests mid-drag.
+export function startDragGesture() {
+  gestureCleanup?.(); // listeners left by a drag whose end never came
+  useStore.getState().beginGesture();
+  const end = () => {
+    gestureCleanup?.();
+    useStore.getState().endGesture();
+  };
+  const onVisibility = () => { if (document.hidden) end(); };
+  for (const ev of GESTURE_END_EVENTS) window.addEventListener(ev, end);
+  document.addEventListener('visibilitychange', onVisibility);
+  gestureCleanup = () => {
+    for (const ev of GESTURE_END_EVENTS) window.removeEventListener(ev, end);
+    document.removeEventListener('visibilitychange', onVisibility);
+    gestureCleanup = null;
+  };
+}
+
+// Run a change to subtitles/overlays and record the document as it was before it as an undo step.
+// key groups a typing run into one step (see store/history.js); null = own step. target: the item of a
+// drag-capable update; inside a drag gesture every update of that item is one step.
+function commitDoc(set, get, key, change, target = null) {
+  const { subtitles, overlays, history } = get();
+  const result = change();
+  const after = get();
+  if (after.subtitles !== subtitles || after.overlays !== overlays) {
+    set({ history: recordChange(history, { subtitles, overlays }, key, Date.now(), target) });
+  }
+  return result;
+}
+
+// An undo can remove the item that is selected; a selection pointing at nothing would break the panels
+function validSelection(s, doc) {
+  const subOk = Boolean(s.selectedId) && doc.subtitles.some((x) => x.id === s.selectedId);
+  const ovOk = Boolean(s.selectedOverlayId) && doc.overlays.some((x) => x.id === s.selectedOverlayId);
+  const lost = (s.selectedTrackType === 'subtitle' && !subOk) || (s.selectedTrackType === 'overlay' && !ovOk);
+  return {
+    selectedId: subOk ? s.selectedId : null,
+    selectedOverlayId: ovOk ? s.selectedOverlayId : null,
+    selectedTrackType: lost ? null : s.selectedTrackType,
+  };
+}
+
+// Unsaved changes = the document differs from what was last saved / opened. Items are never mutated in
+// place, so reference equality is exact, and undoing back to the saved state counts as clean again.
+export const selectIsDirty = (s) =>
+  Boolean(s.videoPath) && (s.subtitles !== s.savedDoc.subtitles || s.overlays !== s.savedDoc.overlays || s.videoPath !== s.savedDoc.videoPath);
+
 const useStore = create((set, get) => ({
   // ── Video ──────────────────────────────────────────────────────────────────
   videoPath: null,
@@ -55,25 +120,84 @@ const useStore = create((set, get) => ({
   currentTime: 0,
   isPlaying: false,
 
-  setVideo: (filePath) => {
-    const name = filePath.split(/[\\/]/).pop();
-    const encoded = encodeURIComponent(filePath);
-    set({
-      videoPath: filePath,
+  // A new video starts a new, empty document: no project file, no history
+  setVideo: (filePath) => get().loadDocument({ videoPath: filePath, subtitles: [], overlays: [], projectPath: null }),
+
+  // Video + subtitles + overlays in one step (open project, restore autosave). setVideo alone would wipe the
+  // subtitles. projectPath null = not saved anywhere yet; `clean: false` marks a restored autosave as unsaved;
+  // savedVideoPath = the path in the file when the user had to pick the moved video again (then unsaved too).
+  loadDocument: ({ videoPath, subtitles, overlays, projectPath = null, clean = true, savedVideoPath = videoPath }) => {
+    const name = videoPath.split(/[\\/]/).pop();
+    const encoded = encodeURIComponent(videoPath);
+    set((s) => ({
+      docGeneration: s.docGeneration + 1,
+      videoPath,
       videoUrl: `media://local/${encoded}`,
       videoName: name,
       videoDuration: 0,
-      subtitles: [],
-      overlays: [],
+      subtitles,
+      overlays,
       selectedId: null,
       selectedOverlayId: null,
       selectedTrackType: null,
       currentTime: 0,
-    });
+      history: emptyHistory(),
+      projectPath,
+      savedDoc: clean ? { subtitles, overlays, videoPath: savedVideoPath } : { subtitles: null, overlays: null, videoPath: null },
+    }));
   },
   setVideoDuration: (d) => set({ videoDuration: d }),
   setCurrentTime:  (t) => set({ currentTime: Math.max(0, t) }),
   setIsPlaying:    (p) => set({ isPlaying: p }),
+
+  // ── Project file & undo history (document = subtitles + overlays) ─────────
+  projectPath: null,
+  savedDoc: { subtitles: [], overlays: [], videoPath: null },
+  history: emptyHistory(),
+  // +1 on every loadDocument (new video, open project, restore): a save that finishes after the document was
+  // replaced must not mark the new one as saved under the old project's path
+  docGeneration: 0,
+  // +1 asks App.jsx to run the autosave again although the document did not change (see markSaved)
+  autosaveNudge: 0,
+  // "Save changes before …?" prompt: { action } while open (see utils/projectActions.js), else null
+  unsavedPrompt: null,
+  setUnsavedPrompt: (p) => set({ unsavedPrompt: p }),
+
+  // After a successful save of `doc` (the state sent to main) taken at `generation`: edits made while the save
+  // dialog was open stay unsaved. The next edit starts a new undo step, so undo can always land on the saved
+  // state. Returns false when the document was replaced while saving: it stays unsaved, and since main
+  // deleted autosave.kathsub on the successful save, the autosave is run again for the document on screen.
+  markSaved: (projectPath, doc, generation) => {
+    if (generation !== get().docGeneration || doc.videoPath !== get().videoPath) {
+      set((s) => ({ autosaveNudge: s.autosaveNudge + 1 }));
+      return false;
+    }
+    set((s) => ({
+      projectPath,
+      savedDoc: { subtitles: doc.subtitles, overlays: doc.overlays, videoPath: doc.videoPath },
+      history: breakCoalescing(s.history),
+    }));
+    return true;
+  },
+
+  beginGesture: () => set((s) => ({ history: beginGesture(s.history) })),
+  endGesture: () => set((s) => ({ history: endGesture(s.history) })),
+
+  undo: () => {
+    const s = get();
+    const step = undoStep(s.history, { subtitles: s.subtitles, overlays: s.overlays });
+    if (!step) return false;
+    set({ ...step.doc, history: step.hist, ...validSelection(s, step.doc) });
+    return true;
+  },
+
+  redo: () => {
+    const s = get();
+    const step = redoStep(s.history, { subtitles: s.subtitles, overlays: s.overlays });
+    if (!step) return false;
+    set({ ...step.doc, history: step.hist, ...validSelection(s, step.doc) });
+    return true;
+  },
 
   // ── Timeline & View Settings ───────────────────────────────────────────────
   pixelsPerSecond: 80, // Zoom level (20 to 300)
@@ -95,12 +219,12 @@ const useStore = create((set, get) => ({
   },
 
   addSubtitle: (sub) =>
-    set((s) => ({
+    commitDoc(set, get, null, () => set((s) => ({
       subtitles: [...s.subtitles, sub].sort((a, b) => a.startTime - b.startTime),
       selectedId: sub.id,
       selectedOverlayId: null,
       selectedTrackType: 'subtitle',
-    })),
+    }))),
 
   addSubtitleAtTime: (currentTime, duration) => {
     const { subtitles, selectedId, selectedTrackType, subtitleStyle } = get();
@@ -138,13 +262,13 @@ const useStore = create((set, get) => ({
       ...subtitleStyle,
       ...(sourceSub ? pickStyle(sourceSub) : {}),
     };
-    set((s) => ({
+    commitDoc(set, get, null, () => set((s) => ({
       subtitles: [...s.subtitles, sub].sort((a, b) => a.startTime - b.startTime),
       selectedId: id,
       selectedOverlayId: null,
       selectedTrackType: 'subtitle',
       activeRightTab: 'subtitles',
-    }));
+    })));
     return sub;
   },
 
@@ -170,9 +294,10 @@ const useStore = create((set, get) => ({
       outlineWidth: prevSub.outlineWidth,
       boxWidth: prevSub.boxWidth ?? DEFAULT_BOX_WIDTH,
     };
-    set((s) => ({
+    if (isNoop(sorted[currentIndex], stylePatch)) return true; // already the same style: no undo step
+    commitDoc(set, get, null, () => set((s) => ({
       subtitles: s.subtitles.map((sub) => (sub.id === targetId ? { ...sub, ...stylePatch } : sub)),
-    }));
+    })));
     return true;
   },
 
@@ -196,39 +321,53 @@ const useStore = create((set, get) => ({
       boxWidth: sourceSub.boxWidth ?? DEFAULT_BOX_WIDTH,
     };
 
-    set((s) => ({
-      subtitles: s.subtitles.map((sub) => ({ ...sub, ...stylePatch })),
-    }));
+    if (!subtitles.every((sub) => isNoop(sub, stylePatch))) {
+      commitDoc(set, get, null, () => set((s) => ({
+        subtitles: s.subtitles.map((sub) => ({ ...sub, ...stylePatch })),
+      })));
+    }
     get().rememberSubtitleStyle(stylePatch);
     return true;
   },
 
-  updateSubtitle: (id, patch) => {
-    set((s) => ({
+  // opts: TYPING from text / number fields (see above)
+  updateSubtitle: (id, patch, opts) => {
+    const item = get().subtitles.find((sub) => sub.id === id);
+    if (!item || isNoop(item, patch)) return; // nothing changes: no undo step, not "unsaved"
+    // Typing: same item + same fields within the window = one undo step. Drag: same item + same fields as the
+    // gesture's first update = the gesture's step (a text edit or another item ends a gesture left open).
+    const target = `updateSubtitle:${id}:${Object.keys(patch).sort().join(',')}`;
+    commitDoc(set, get, opts?.coalesce ? target : null, () => set((s) => ({
       subtitles: s.subtitles
         .map((sub) => (sub.id === id ? { ...sub, ...patch } : sub))
         .sort((a, b) => a.startTime - b.startTime),
-    }));
+    })), target);
     if (STYLE_KEYS.some((k) => k in patch)) get().rememberSubtitleStyle(patch);
   },
 
-  deleteSubtitle: (id) =>
-    set((s) => ({
+  deleteSubtitle: (id) => {
+    if (!get().subtitles.some((sub) => sub.id === id)) return;
+    commitDoc(set, get, null, () => set((s) => ({
       subtitles: s.subtitles.filter((sub) => sub.id !== id),
       selectedId: s.selectedId === id ? null : s.selectedId,
-    })),
+    })));
+  },
 
-  // Merge fields into the given subtitles (Map id → patch, e.g. a translation's text + sourceText); timing and style stay
-  patchSubtitles: (patchesById) =>
-    set((s) => ({
-      subtitles: s.subtitles.map((sub) => (patchesById.has(sub.id) ? { ...sub, ...patchesById.get(sub.id) } : sub)),
-    })),
+  // Merge fields into the given subtitles (Map id → patch, e.g. a translation's text + sourceText); timing and style stay.
+  // Lines that are gone (the user undid them while the job ran) or already equal are skipped; nothing left = no step.
+  patchSubtitles: (patchesById) => {
+    const changes = (sub) => patchesById.has(sub.id) && !isNoop(sub, patchesById.get(sub.id));
+    if (!get().subtitles.some(changes)) return;
+    commitDoc(set, get, null, () => set((s) => ({
+      subtitles: s.subtitles.map((sub) => (changes(sub) ? { ...sub, ...patchesById.get(sub.id) } : sub)),
+    })));
+  },
 
   setSubtitles: (list) =>
-    set({
+    commitDoc(set, get, null, () => set({
       subtitles: trimOverlaps(list),
       selectedId: null,
-    }),
+    })),
 
   // Collapse the selected card (second click on it): nothing selected, the video stays where it is
   deselectSubtitle: () => set({ selectedId: null }),
@@ -279,28 +418,34 @@ const useStore = create((set, get) => ({
       color: item.color || '#ffcc00',
     };
 
-    set((s) => ({
+    commitDoc(set, get, null, () => set((s) => ({
       overlays: [...s.overlays, overlay].sort((a, b) => a.startTime - b.startTime),
       selectedOverlayId: id,
       selectedId: null,
       selectedTrackType: 'overlay',
       activeRightTab: 'overlays',
-    }));
+    })));
     return overlay;
   },
 
-  updateOverlay: (id, patch) =>
-    set((s) => ({
+  updateOverlay: (id, patch, opts) => {
+    const item = get().overlays.find((ov) => ov.id === id);
+    if (!item || isNoop(item, patch)) return;
+    const target = `updateOverlay:${id}:${Object.keys(patch).sort().join(',')}`;
+    commitDoc(set, get, opts?.coalesce ? target : null, () => set((s) => ({
       overlays: s.overlays
         .map((ov) => (ov.id === id ? { ...ov, ...patch } : ov))
         .sort((a, b) => a.startTime - b.startTime),
-    })),
+    })), target);
+  },
 
-  deleteOverlay: (id) =>
-    set((s) => ({
+  deleteOverlay: (id) => {
+    if (!get().overlays.some((ov) => ov.id === id)) return;
+    commitDoc(set, get, null, () => set((s) => ({
       overlays: s.overlays.filter((ov) => ov.id !== id),
       selectedOverlayId: s.selectedOverlayId === id ? null : s.selectedOverlayId,
-    })),
+    })));
+  },
 
   selectOverlay: (id) => {
     const ov = get().overlays.find((o) => o.id === id);
@@ -335,14 +480,14 @@ const useStore = create((set, get) => ({
           id: `sub_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
           startTime: currentTime,
         };
-        set({
+        commitDoc(set, get, null, () => set({
           subtitles: [
             ...subtitles.filter((s) => s.id !== selectedId),
             firstPart,
             secondPart,
           ].sort((a, b) => a.startTime - b.startTime),
           selectedId: secondPart.id,
-        });
+        }));
         return true;
       }
     } else if (selectedTrackType === 'overlay' && selectedOverlayId) {
@@ -354,14 +499,14 @@ const useStore = create((set, get) => ({
           id: `ov_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
           startTime: currentTime,
         };
-        set({
+        commitDoc(set, get, null, () => set({
           overlays: [
             ...overlays.filter((o) => o.id !== selectedOverlayId),
             firstPart,
             secondPart,
           ].sort((a, b) => a.startTime - b.startTime),
           selectedOverlayId: secondPart.id,
-        });
+        }));
         return true;
       }
     }

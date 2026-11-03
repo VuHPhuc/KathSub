@@ -1,5 +1,5 @@
 import React, { useCallback, useRef } from 'react';
-import useStore, { DEFAULT_BOX_WIDTH, BOX_WIDTH_MIN, BOX_WIDTH_MAX } from '../../store/subtitleStore';
+import useStore, { DEFAULT_BOX_WIDTH, BOX_WIDTH_MIN, BOX_WIDTH_MAX, startDragGesture } from '../../store/subtitleStore';
 
 /**
  * Renders active subtitles AND active icon/sticker overlays over the video.
@@ -65,6 +65,7 @@ function DraggableSubtitle({ sub, videoDims, isSelected, onSelect, onMove, onRes
   const handleMouseDown = useCallback((e) => {
     e.stopPropagation();
     onSelect();
+    startDragGesture(); // the whole drag is one undo step
     startRef.current = {
       mouseX: e.clientX,
       mouseY: e.clientY,
@@ -94,6 +95,7 @@ function DraggableSubtitle({ sub, videoDims, isSelected, onSelect, onMove, onRes
   const handleResizeDown = useCallback((e, side) => {
     e.stopPropagation();
     e.preventDefault();
+    startDragGesture();
     const shown = (dragRef.current?.getBoundingClientRect().width / videoDims.w) * 100;
     const origWidth = Math.min(boxWidth, shown || boxWidth);
     const mouseX = e.clientX;
@@ -176,6 +178,7 @@ function DraggableIconOverlay({ overlay, videoDims, isSelected, onSelect, onMove
   const handleMouseDown = useCallback((e) => {
     e.stopPropagation();
     onSelect();
+    startDragGesture();
     startRef.current = {
       mouseX: e.clientX,
       mouseY: e.clientY,
@@ -203,6 +206,7 @@ function DraggableIconOverlay({ overlay, videoDims, isSelected, onSelect, onMove
   // Scale drag handler
   const handleScaleDown = useCallback((e) => {
     e.stopPropagation();
+    startDragGesture();
     scaleRef.current = {
       mouseX: e.clientX,
       origScale: scale,

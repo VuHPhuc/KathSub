@@ -1890,3 +1890,30 @@ html, body, #root {
   color: var(--text-secondary);
   word-break: break-word;
 }
+
+/* ─── Project file, undo / redo, autosave recovery ───────────────────────────── */
+.tb-icon-btn { padding: 6px 7px; }
+.titlebar-project {
+  max-width: 360px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+.titlebar-dirty { color: var(--accent); margin-left: 4px; }
+.recover-modal {
+  width: 440px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.recover-details {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.recover-details dt { color: var(--text-muted); }
+.recover-details dd { margin: 0; color: var(--text-primary); word-break: break-word; }
