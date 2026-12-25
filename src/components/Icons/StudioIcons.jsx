@@ -146,16 +146,6 @@ export function IconFilm({ size = 16, strokeWidth = 1.75, color = 'currentColor'
   );
 }
 
-export function IconMusic({ size = 16, strokeWidth = 1.75, color = 'currentColor', className = '', ...props }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className} {...props}>
-      <path d="M9 18V5l12-2v13" />
-      <circle cx="6" cy="18" r="3" />
-      <circle cx="18" cy="16" r="3" />
-    </svg>
-  );
-}
-
 export function IconFit({ size = 16, strokeWidth = 1.75, color = 'currentColor', className = '', ...props }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className} {...props}>
@@ -163,18 +153,6 @@ export function IconFit({ size = 16, strokeWidth = 1.75, color = 'currentColor',
       <polyline points="9 21 3 21 3 15" />
       <line x1="21" y1="3" x2="14" y2="10" />
       <line x1="3" y1="21" x2="10" y2="14" />
-    </svg>
-  );
-}
-
-export function IconFileText({ size = 16, strokeWidth = 1.75, color = 'currentColor', className = '', ...props }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className} {...props}>
-      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-      <polyline points="14 2 14 8 20 8" />
-      <line x1="16" y1="13" x2="8" y2="13" />
-      <line x1="16" y1="17" x2="8" y2="17" />
-      <polyline points="10 9 9 9 8 9" />
     </svg>
   );
 }
@@ -338,3 +316,194 @@ export function IconSliders({ size = 16, strokeWidth = 1.75, color = 'currentCol
   );
 }
 
+
+const line = (size, color, strokeWidth, className, props, children) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className} {...props}>
+    {children}
+  </svg>
+);
+const icon = (children) => function Icon({ size = 16, strokeWidth = 1.75, color = 'currentColor', className = '', ...props }) {
+  return line(size, color, strokeWidth, className, props, children);
+};
+
+export const IconVoice = icon(
+  <>
+    <rect x="9" y="3" width="6" height="11" rx="3" />
+    <path d="M5 11a7 7 0 0 0 14 0" />
+    <path d="M12 18v3" />
+  </>
+);
+export const IconDatabase = icon(
+  <>
+    <ellipse cx="12" cy="5.5" rx="7.5" ry="2.5" />
+    <path d="M4.5 5.5v13c0 1.4 3.4 2.5 7.5 2.5s7.5-1.1 7.5-2.5v-13" />
+    <path d="M4.5 12c0 1.4 3.4 2.5 7.5 2.5s7.5-1.1 7.5-2.5" />
+  </>
+);
+export const IconPanelRight = icon(
+  <>
+    <rect x="3" y="4" width="18" height="16" rx="2" />
+    <path d="M15 4v16" />
+  </>
+);
+export const IconFullscreen = icon(<path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3" />);
+export const IconVolume = icon(
+  <>
+    <path d="M4 9v6h4l5 4V5L8 9H4z" />
+    <path d="M16.5 9a4 4 0 0 1 0 6" />
+    <path d="M19 6.5a8 8 0 0 1 0 11" />
+  </>
+);
+export const IconMuted = icon(
+  <>
+    <path d="M4 9v6h4l5 4V5L8 9H4z" />
+    <path d="M17 9.5l5 5M22 9.5l-5 5" />
+  </>
+);
+export const IconBack5 = icon(
+  <>
+    <path d="M4 5v5h5" />
+    <path d="M4.5 10a8 8 0 1 1-.5 4" />
+    <path d="M14 9.5h-3.2l-.4 2.7c1.8-.7 4 .1 4 2 0 1.9-2.3 2.7-4.2 1.4" />
+  </>
+);
+export const IconForward5 = icon(
+  <>
+    <path d="M20 5v5h-5" />
+    <path d="M19.5 10a8 8 0 1 0 .5 4" />
+    <path d="M14 9.5h-3.2l-.4 2.7c1.8-.7 4 .1 4 2 0 1.9-2.3 2.7-4.2 1.4" />
+  </>
+);
+
+export function IconFlipH({ size = 16, strokeWidth = 1.75, color = 'currentColor', className = '', ...props }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className} {...props}>
+      <path d="M12 3v18" strokeDasharray="2 3" />
+      <path d="M9 6.5 3.5 17.5H9z" />
+      <path d="M15 6.5 20.5 17.5H15z" />
+    </svg>
+  );
+}
+
+export function IconFlipV({ size = 16, strokeWidth = 1.75, color = 'currentColor', className = '', ...props }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className} {...props}>
+      <path d="M3 12h18" strokeDasharray="2 3" />
+      <path d="M6.5 9 17.5 3.5V9z" />
+      <path d="M6.5 15 17.5 20.5V15z" />
+    </svg>
+  );
+}
+
+export function IconRotate({ size = 16, strokeWidth = 1.75, color = 'currentColor', className = '', ...props }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className} {...props}>
+      <path d="M20 11a8 8 0 1 0-2.3 6.3" />
+      <path d="M20.5 5v6h-6" />
+    </svg>
+  );
+}
+
+export function IconCrop({ size = 16, strokeWidth = 1.75, color = 'currentColor', className = '', ...props }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className} {...props}>
+      <path d="M6 2v14a2 2 0 0 0 2 2h14" />
+      <path d="M18 22V8a2 2 0 0 0-2-2H2" />
+    </svg>
+  );
+}
+
+export function IconLandscape({ size = 16, strokeWidth = 1.75, color = 'currentColor', className = '', ...props }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className} {...props}>
+      <rect x="2.5" y="6" width="19" height="12" rx="2" />
+      <path d="M6.5 14.5l3-3 2.5 2.5 2-2 3.5 3" />
+    </svg>
+  );
+}
+
+export function IconPortrait({ size = 16, strokeWidth = 1.75, color = 'currentColor', className = '', ...props }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className} {...props}>
+      <rect x="6.5" y="2.5" width="11" height="19" rx="2" />
+      <path d="M10.5 18.5h3" />
+    </svg>
+  );
+}
+
+export function IconCover({ size = 16, strokeWidth = 1.75, color = 'currentColor', className = '', ...props }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className} {...props}>
+      <rect x="3" y="3" width="18" height="18" rx="2" />
+      <path d="M8 12H3.5M16 12h4.5M8 9.5 5.5 12 8 14.5M16 9.5l2.5 2.5-2.5 2.5" />
+    </svg>
+  );
+}
+
+export function IconCenterX({ size = 16, strokeWidth = 1.75, color = 'currentColor', className = '', ...props }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className} {...props}>
+      <path d="M12 2v20" />
+      <rect x="6" y="5.5" width="12" height="5" rx="1" />
+      <rect x="8.5" y="14" width="7" height="5" rx="1" />
+    </svg>
+  );
+}
+
+export function IconReset({ size = 16, strokeWidth = 1.75, color = 'currentColor', className = '', ...props }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className} {...props}>
+      <path d="M3.5 12a8.5 8.5 0 0 1 14.6-5.9L20.5 8.5" />
+      <path d="M20.5 3.5v5h-5" />
+      <path d="M20.5 12a8.5 8.5 0 0 1-14.6 5.9L3.5 15.5" />
+      <path d="M3.5 20.5v-5h5" />
+    </svg>
+  );
+}
+
+export function IconGear({ size = 16, strokeWidth = 1.75, color = 'currentColor', className = '', ...props }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className} {...props}>
+      <circle cx="12" cy="12" r="3.2" />
+      <path d="M12 2.8v2.6M12 18.6v2.6M4 7.4l2.3 1.3M17.7 15.3l2.3 1.3M4 16.6l2.3-1.3M17.7 8.7 20 7.4" />
+      <circle cx="12" cy="12" r="6.8" />
+    </svg>
+  );
+}
+
+export function IconCheck({ size = 16, strokeWidth = 1.75, color = 'currentColor', className = '', ...props }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className} {...props}>
+      <path d="M4.5 12.5l5 5L19.5 7" />
+    </svg>
+  );
+}
+
+export function IconGif({ size = 16, strokeWidth = 1.75, color = 'currentColor', className = '', ...props }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className} {...props}>
+      <rect x="2.5" y="5" width="19" height="14" rx="2.5" />
+      <path d="M9.5 10.2A2.2 2.2 0 1 0 9.6 13.6V12.2H8.2" />
+      <path d="M12.6 9.6v4.8" />
+      <path d="M18 9.6h-2.6v4.8M17.6 12h-2.2" />
+    </svg>
+  );
+}
+
+export function IconStepBack({ size = 16, strokeWidth = 1.75, color = 'currentColor', className = '', ...props }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className} {...props}>
+      <path d="M17 5v14L8 12z" />
+      <path d="M5.5 5v14" />
+    </svg>
+  );
+}
+
+export function IconStepForward({ size = 16, strokeWidth = 1.75, color = 'currentColor', className = '', ...props }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className} {...props}>
+      <path d="M7 5v14l9-7z" />
+      <path d="M18.5 5v14" />
+    </svg>
+  );
+}

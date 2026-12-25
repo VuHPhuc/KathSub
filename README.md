@@ -3,7 +3,7 @@
 # 🎬 KathSub — Studio NLE Video Subtitle Editor
 
 <p align="center">
-  <strong>Phần mềm biên tập phụ đề video chuyên nghiệp với giao diện Dark Studio phong cách Steam & Linear, tích hợp AI Whisper và kết xuất Hardsub siêu tốc.</strong>
+  <strong>Phần mềm làm phụ đề và lồng tiếng cho cả loạt video: nhận dạng bằng AI Whisper, dịch, lồng tiếng, gắn phụ đề vào hình. Kèm công cụ cắt, nén video và tạo ảnh GIF.</strong>
 </p>
 
 [![Release](https://img.shields.io/github/v/release/VuHPhuc/KathSub?color=f97316&label=Phi%C3%AAn%20b%E1%BA%A3n)](https://github.com/VuHPhuc/KathSub/releases)
@@ -30,20 +30,22 @@ Bạn có thể tải các bản phát hành chính thức trực tiếp tại m
 
 ## ✨ Tính năng nổi bật
 
-### 1. 🎨 Giao diện Dark Studio (Phong cách Steam & Linear)
-- **Tông màu Dark Charcoal (`#0d0e12`)** chuyên nghiệp, bề mặt tối giản phẳng (`#1a1c24`), viền tinh tế (`#232631`) và điểm nhấn Cam Hổ Phách (`#f97316`).
-- Hệ thống **Icon Vector SVG** đồng bộ 100%, không sử dụng emoji rườm rà.
-- Bảng điều khiển phụ đề khoa học gồm 7 nhóm thiết lập: Lời thoại, Mẫu nhanh (Preset), Phông chữ, Màu sắc & Viền, Hộp nền (Box), Căn lề nhanh (Trên/Giữa/Dưới), Đồng bộ hàng loạt.
+### 1. 🎨 Một màn hình làm trọn quy trình
+- Giao diện màu be. Bên trái là các bước nhận dạng & dịch, phụ đề có sẵn, lồng tiếng và **hàng đợi**; ở giữa là video, timeline và thiết lập xuất; bên phải là danh sách phụ đề.
+- **Hàng đợi nhiều video:** thêm hoặc kéo thả nhiều file, bấm **Bắt đầu xử lý** một lần, app làm lần lượt: nhận dạng → dịch → lồng tiếng → xuất. Bật **Dừng để kiểm tra** nếu muốn sửa phụ đề trước khi lồng tiếng và xuất.
+- Mỗi video giữ riêng phụ đề, lịch sử hoàn tác và thiết lập xuất; nút **Áp tất cả** chép thiết lập xuất sang mọi video.
+- **Lồng tiếng** bằng giọng của Windows, giọng offline (MMS) hoặc OpenAI, có chỉnh tốc độ đọc và cách khớp thời gian; âm gốc và lồng tiếng có âm lượng riêng.
 
-### 2. 🎞️ Timeline NLE Đa Track Chuẩn Studio
-- Hỗ trợ nhiều track trực quan: Video gốc, Phụ đề lời thoại (T1), Nhãn dán / Icon (O1), Dải âm thanh (A1).
-- Playhead tracking thời gian thực (hh:mm:ss.ms) đồng bộ 2 chiều với video preview.
-- Cho phép cắt phụ đề (phím tắt `S`), co giãn hai đầu để chỉnh mốc thời gian (start/end) trực quan.
-- Timeline tự lật trang theo playhead khi đang phát; có thanh cuộn ngang, lăn chuột để cuộn, `Ctrl + lăn chuột` để thu phóng.
+### 2. 🎞️ Timeline có dải khung hình
+- Track video hiện **khung hình thật** của video kèm sóng âm ở mép dưới; bên dưới là các track phụ đề, nhãn dán và lồng tiếng.
+- Mở video ra là thấy trọn chiều dài; `Ctrl + lăn chuột` hoặc thanh trượt để thu phóng, lăn chuột để cuộn.
+- Thanh công cụ: hoàn tác, khung ngang 16:9 / dọc 9:16, phóng đầy khung, căn giữa, **lật ngang, lật dọc, xoay, cắt viền** và **tốc độ video** (0.5× – 2×). Khung xem trước hiện đúng như file xuất.
+- Cắt phụ đề (phím `S`), kéo hai đầu để chỉnh mốc thời gian, tự hít vào mép clip khi kéo.
 
 ### 3. 🎯 Trình xem thử (Preview Overlay) Kéo thả Tức thì
 - Kéo thả tự do vị trí phụ đề ngay trên màn hình phát video.
 - Thay đổi cỡ chữ, độ dày nét viền, màu sắc, khung nền và thấy ngay kết quả thực tế (WYSIWYG).
+- **5 font đi kèm app** (Montserrat, Be Vietnam Pro, Oswald, Roboto, Playfair Display), dùng không cần mạng; bản xem trước và video xuất ra dùng chung một bộ file nên chữ Việt/Latin giống nhau. Chữ Trung, Nhật, Hàn không có trong 5 font này nên dùng font của Windows, nét chữ hai bên có thể khác.
 - Tính năng **Hút dính (Magnet Snap)** giúp căn chỉnh phụ đề vào giữa hoặc mép khung hình chuẩn xác.
 - **Phát chậm / nhanh** từ 0.1× đến 2× (phím `[` chậm hơn, `]` nhanh hơn) để căn thời gian những câu thoại nhanh.
 - Ghi nhớ thiết lập người dùng: font/kiểu phụ đề gần nhất, âm lượng, tốc độ phát và các lựa chọn nhận dạng/dịch được giữ lại sau khi tắt app.
@@ -70,17 +72,27 @@ Bạn có thể tải các bản phát hành chính thức trực tiếp tại m
 - **Dịch bằng Google Dịch:** Nhanh, mọi ngôn ngữ, không cần tải model (cần Internet; nội dung phụ đề được gửi lên Google).
 - **Dịch qua Ollama AI cục bộ:** Kết nối linh hoạt với các mô hình ngôn ngữ lớn (LLM như Qwen 2.5, Qwen 3, Gemma 3, Llama 3...). Model đọc toàn bộ lời thoại trước (nhân vật, giới tính, xưng hô, bối cảnh), dịch từng lô kèm ngữ cảnh trước–sau, tự sửa lỗi nghe nhầm của Whisper, tự dịch lại dòng lệch và có thể soát lại bản dịch lần 2.
 - Chọn **Thể loại video** (Đời thường, Gaming & Esports, Anime/Manga, 18+/Thân mật, Meme/Gen Z) để AI dịch đúng tiếng lóng và thuật ngữ (vd game: "Reloading" → "Đang thay đạn").
+- **Phim 18+:** một công tắc bật nhận dạng tiếng rên, soát bản dịch lần 2 và gộp các câu chỉ có tiếng rên. Với Ollama, chọn thêm mức lời thoại (Nhẹ / Tự nhiên / Trần trụi).
+- **Xưng hô** (anh – em, chị – em, mình – bạn, tao – mày) và **Ghi chú cho người dịch** (tên, quan hệ, từ muốn dùng) dùng được cho mọi thể loại khi dịch bằng Ollama.
 
 ### 7. 📦 Tích hợp cài đặt & quản lý Ollama 1-click ngay trong ứng dụng
 - Tự động kiểm tra trạng thái cài đặt Ollama trên máy tính.
 - Tải về và cài đặt Ollama an toàn với cơ chế xác thực chữ ký số Authenticode (`Ollama Inc.` / DigiCert) trước khi thực thi.
 - Khởi động dịch vụ Ollama ngầm và tải các model dịch thuật (như `qwen3:4b`, `qwen2.5:3b`) trực tiếp ngay trong giao diện ứng dụng.
 
-### 8. ⚡ Xuất phụ đề & Render Video Hardsub
-- **Xuất phụ đề rời:** Hỗ trợ định dạng chuẩn `.SRT` và Advanced SubStation Alpha (`.ASS`).
-- **Render Hardsub:** Tích hợp bộ xử lý FFmpeg render chữ trực tiếp vào video MP4 sắc nét, giữ nguyên tỷ lệ khung hình và chất lượng video gốc.
+### 8. ⚡ Xuất phụ đề & video
+- **Xuất phụ đề rời:** `.srt`, `.vtt` và `.ass`.
+- **Xuất video MP4:** gắn phụ đề, nhãn dán và lồng tiếng; chọn tỉ lệ (gốc, 16:9, 9:16, 4:5, 1:1), cỡ hình và FPS. Có thể lưu kèm file SRT khớp với video đã xuất.
 
-### 9. 🔔 Tự động cập nhật
+### 9. ✂️ Cắt & nén video (gộp từ KathTrimmer)
+- Cắt lấy một đoạn hoặc tách đôi video, giữ nguyên chất lượng; kéo mốc ngay trên dải khung hình, phím `I` / `O` đặt điểm đầu / cuối.
+- Nén bằng H.264 hoặc H.265 với ba mức, báo dung lượng trước và sau, cảnh báo khi video có vẻ đã được nén.
+
+### 10. 🖼️ Tạo ảnh GIF (gộp từ KathGifMaker)
+- Chọn đoạn, lấy khung hình, bỏ các khung không cần rồi lưu thành GIF.
+- Chế độ cơ bản (tốc độ, chiều rộng) và nâng cao (rộng, cao, thời gian mỗi khung, số lần phát).
+
+### 11. 🔔 Tự động cập nhật
 - Mỗi lần mở app, KathSub kiểm tra GitHub Releases và hiện thông báo khi có phiên bản mới.
 - Bản cài đặt (Setup): bấm **Cập nhật** để tải ngay trong app, xong thì **Khởi động lại & cập nhật** (hoặc để app tự cài khi thoát).
 - Bản Portable không tự thay thế được chính nó, nên thông báo chỉ mở trang tải bản mới.
@@ -133,13 +145,20 @@ Các file cài đặt đầu ra sẽ được tạo tại thư mục `release/`:
 | `Space` | Tạm dừng / Tiếp tục phát video |
 | `S` | Cắt đôi đoạn phụ đề tại vị trí con trỏ timeline |
 | `Del` | Xóa đoạn phụ đề đang chọn |
-| `←` / `→` | Tua lùi / tiến 1 khung hình |
-| `Ctrl + Z` | Hoàn tác thao tác |
+| `←` / `→` | Tua lùi / tiến 5 giây |
+| `[` / `]` | Xem chậm hơn / nhanh hơn |
+| `Ctrl + Z` / `Ctrl + Y` | Hoàn tác / làm lại |
+| `Ctrl + S` / `Ctrl + O` | Lưu / mở dự án |
+| `Ctrl + lăn chuột` | Thu phóng timeline |
+| `I` / `O` | Đặt điểm đầu / điểm cuối (trang Cắt video, Tạo GIF) |
+| `,` / `.` | Lùi / tới 1 khung hình (trang Cắt video, Tạo GIF) |
+| `B` | Che hình: ẩn hình, tạm dừng, tắt tiếng ngay; bấm lại để hiện. Video xuất ra không bị ảnh hưởng |
 
 ---
 
 ## 📄 Bản quyền & Tác giả
 
 Phát triển bởi **Vũ Phúc** ([@VuHPhuc](https://github.com/VuHPhuc)).  
-Mã nguồn phát hành dưới giấy phép mã nguồn mở [MIT License](LICENSE).
+Mã nguồn phát hành dưới giấy phép mã nguồn mở [MIT License](LICENSE).  
+Các font trong `public/fonts` theo giấy phép SIL Open Font License 1.1 (nguồn và chỗ đã chỉnh: [README.txt](public/fonts/README.txt)).
 

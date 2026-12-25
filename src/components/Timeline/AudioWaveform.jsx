@@ -61,18 +61,18 @@ export function useWaveform(videoPath) {
   return wave;
 }
 
-const WAVE_COLOR = 'rgba(16, 185, 129, 0.8)'; // the strip's former bars: #10b981 at 80 %
-const CENTER_COLOR = 'rgba(16, 185, 129, 0.35)';
+// Over the dark band along the bottom of the filmstrip
+const WAVE_COLOR = '#ffd3a8';
+const CENTER_COLOR = 'rgba(255, 211, 168, 0.4)';
 
 // Draws only the part of the strip that is on screen, one device pixel column at a time, into a canvas that
 // stays pinned to the visible area (sticky) while the timeline scrolls. totalW / duration give the same
 // seconds ↔ pixels mapping as the clips and the playhead.
-function AudioWaveform({ scrollRef, totalW, duration, wave, language }) {
+function AudioWaveform({ scroller, totalW, duration, wave, language }) {
   const boxRef = useRef(null);
   const canvasRef = useRef(null);
 
   useEffect(() => {
-    const scroller = scrollRef.current;
     const box = boxRef.current;
     const canvas = canvasRef.current;
     if (!scroller || !box || !canvas) return undefined;
@@ -100,10 +100,8 @@ function AudioWaveform({ scrollRef, totalW, duration, wave, language }) {
       const { peaks, peaksPerSecond: pps, norm } = wave;
       const n = peaks.length;
       const pxPerSec = totalW / duration;
-      // Where the canvas sits in timeline coordinates (x = 0 is time 0, as for clips and the playhead).
-      // Sticky: the visible left edge once scrolled, just inside the strip's border at the start.
-      const left = canvas.getBoundingClientRect().left - scroller.getBoundingClientRect().left
-        - scroller.clientLeft + scroller.scrollLeft;
+      // How far the pinned canvas has moved along the strip, whose left edge is time 0
+      const left = canvas.getBoundingClientRect().left - box.parentElement.getBoundingClientRect().left;
       const peaksPerCol = pps / (pxPerSec * dpr);
       const firstPeak = (left / pxPerSec) * pps;
       const half = mid - lineH; // a little room at the top and bottom
@@ -146,7 +144,7 @@ function AudioWaveform({ scrollRef, totalW, duration, wave, language }) {
       window.removeEventListener('resize', schedule);
       ro?.disconnect();
     };
-  }, [scrollRef, totalW, duration, wave]);
+  }, [scroller, totalW, duration, wave]);
 
   const label = wave.status === 'loading' ? t('waveLoading', language)
     : wave.status === 'noAudio' ? t('waveNoAudio', language)

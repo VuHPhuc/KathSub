@@ -21,7 +21,7 @@ const FLAG_NO_AUDIO = 1;
 const MAX_CACHE_BYTES = 64 * 1024 * 1024; // ≈ 45 hours of video
 const MAX_CACHE_FILES = 300;
 
-let cacheDir = path.join(os.homedir(), '.kathsub', 'waveforms');
+const cacheDir = path.join(os.homedir(), '.kathsub', 'waveforms');
 
 // The key changes when the file is replaced or edited (size / mtime), so a stale waveform is never shown
 function cacheKey(videoPath, stat) {
@@ -164,9 +164,5 @@ function cancel() {
   active?.ac.abort();
 }
 
-// Tests point the cache at a scratch folder
-function setCacheDir(dir) {
-  cacheDir = dir;
-}
 
-module.exports = { getPeaks, cancel, PEAKS_PER_SECOND, MAX_CACHE_BYTES, MAX_CACHE_FILES, setCacheDir, cacheKey, prune };
+module.exports = { getPeaks, cancel, PEAKS_PER_SECOND, MAX_CACHE_BYTES, MAX_CACHE_FILES, cacheKey, prune };

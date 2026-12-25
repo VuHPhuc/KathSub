@@ -1,6 +1,8 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
+import useStore from './store/subtitleStore';
+import { t } from './locales';
 import './index.css';
 
 class ErrorBoundary extends React.Component {
@@ -19,6 +21,7 @@ class ErrorBoundary extends React.Component {
 
   render() {
     if (this.state.hasError) {
+      const { language } = useStore.getState();
       return (
         <div style={{
           width: '100vw',
@@ -27,21 +30,21 @@ class ErrorBoundary extends React.Component {
           flexDirection: 'column',
           alignItems: 'center',
           justifyContent: 'center',
-          backgroundColor: '#0d0d1a',
-          color: '#f1f5f9',
-          fontFamily: 'sans-serif',
+          backgroundColor: '#f3ebdd',
+          color: '#2f2820',
+          fontFamily: "'Be Vietnam Pro', 'Segoe UI', sans-serif",
           padding: 24,
           textAlign: 'center'
         }}>
-          <h2 style={{ color: '#ef4444', marginBottom: 12 }}>⚠️ Đã xảy ra sự cố khi hiển thị giao diện</h2>
-          <p style={{ color: '#94a3b8', maxWidth: 500, fontSize: 13, marginBottom: 20 }}>
-            {this.state.error?.message || 'Lỗi không xác định'}
+          <h2 style={{ color: '#a8261c', marginBottom: 12 }}>{t('appCrashed', language)}</h2>
+          <p style={{ color: '#5f5344', maxWidth: 500, fontSize: 13, marginBottom: 20 }}>
+            {this.state.error?.message}
           </p>
           <button
             onClick={() => window.location.reload()}
             style={{
               padding: '10px 20px',
-              backgroundColor: '#6366f1',
+              backgroundColor: '#b8480e',
               color: '#fff',
               border: 'none',
               borderRadius: 6,
@@ -49,7 +52,7 @@ class ErrorBoundary extends React.Component {
               fontWeight: 600
             }}
           >
-            🔄 Tải lại ứng dụng
+            {t('appReload', language)}
           </button>
         </div>
       );

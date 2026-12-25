@@ -3,14 +3,7 @@ import useStore from '../../store/subtitleStore';
 import { t } from '../../locales';
 import { findMatches, replaceOne, replaceAllPatches } from '../../utils/findReplace';
 import { IconChevronUp, IconChevronDown, IconClose } from '../Icons/StudioIcons';
-
-// Select a subtitle like a click on its card (seeks the video) and bring its card into view
-export function revealSubtitle(id) {
-  useStore.getState().selectSubtitle(id);
-  requestAnimationFrame(() => {
-    document.getElementById(`sub-item-${id}`)?.scrollIntoView({ block: 'nearest' });
-  });
-}
+import { revealSubtitle } from './SubtitleList';
 
 // Position of a match in reading order: subtitle index, then field, then offset
 function orderKey(match, indexById, fields) {
@@ -79,6 +72,13 @@ export default function FindReplaceBar({
     return goTo(i < 0 ? matches.length - 1 : i);
   };
 
+  // Nothing left to replace greys out the button that was pressed. The focus stays in the bar, or the next Delete would
+  // remove the selected line.
+  const allReplaced = () => {
+    setCurrent(-1);
+    findRef.current?.focus();
+  };
+
   const replaceCurrent = () => {
     if (!matches.length) return;
     if (current < 0) return step(1); // first press shows which match would be replaced
@@ -91,7 +91,7 @@ export default function FindReplaceBar({
     // Continue with the first match after the replaced text (the replacement itself is never matched again)
     const subs = useStore.getState().subtitles;
     const after = findMatches(subs, opts.query, searchOpts);
-    if (!after.length) return setCurrent(-1);
+    if (!after.length) return allReplaced();
     const indexById = new Map(subs.map((s, i) => [s.id, i]));
     const pos = orderKey({ ...m, start: m.start + String(opts.replacement ?? '').normalize('NFC').length }, indexById, fields);
     const i = after.findIndex((x) => before(orderKey(x, indexById, fields), pos) >= 0);
@@ -105,7 +105,7 @@ export default function FindReplaceBar({
     if (!patches.size) return;
     const count = matches.length;
     useStore.getState().patchSubtitles(patches); // exactly one undo step; lines without a match are untouched
-    setCurrent(-1);
+    allReplaced();
     addToast?.(tr('findReplacedAll').replace('{n}', String(count)).replace('{lines}', String(patches.size)), 'success');
   };
 

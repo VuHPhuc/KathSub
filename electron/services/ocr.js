@@ -1,6 +1,6 @@
 // OCR service — reads subtitles burned into the picture, for videos with no speech to transcribe.
-// ffmpeg streams small grayscale frames of the subtitle band; a frame's "text mask" is its letters: light letters
-// outlined in dark (white / yellow subtitles) or coloured letters outlined in white. Letters close together form a
+// ffmpeg streams small frames of the subtitle band; a frame's "text mask" is its letters: light letters outlined in
+// dark (white / yellow subtitles), or letters outlined in white or in pink / red / purple. Letters close together form a
 // block, and each block is tracked on its own, so subtitles that jump left / right or share the screen stay separate.
 // A track ends when its text changes or disappears, and tesseract.js (offline, ~1–15 MB of language data downloaded
 // once) or a vision model in Ollama (slower, far more accurate on stylised Japanese / Chinese fonts) reads one frame
@@ -39,6 +39,9 @@ const BRIGHT = 190;     // text fill (white, yellow) is at least this bright
 const DARK = 80;        // its outline / shadow / box is at most this dark
 const WHITE = 215;      // a white outline around coloured letters is at least this bright
 const FILL_DARKER = 30; // ...and the letters inside it are at least this much darker
+const SKIN_DIM = 22;    // skin-coloured highlights count as this much darker when looking for a white outline
+const TINT = 11;        // a pink / red / purple outline has at least this much tint (skin, white and black have ~0)
+const TINT_LUMA = 30;   // letters differ from their tinted outline by this much brightness: brightness draws their edge
 const OUTLINE_R = 2;    // a letter's edge pixels lie within this many pixels of a dark one
 const OUTLINED = 0.6;   // share of a letter's edge that must touch the outline
 const LETTER_H = 0.12;  // a letter is at most this share of the video height high (and 4× that wide)
@@ -85,6 +88,11 @@ function maskBuffers(w, h) {
     holeOwner: new Int32Array(w * h),
     innerHole: new Uint8Array(w * h),
     fillMask: new Uint8Array(w * h),
+    tintMask: new Uint8Array(w * h),
+    clothMask: new Uint8Array(w * h),
+    tint: new Uint8Array(w * h),
+    tintHist: new Uint32Array(256),
+    white: new Uint8Array(w * h),
   };
 }
 
@@ -185,12 +193,12 @@ function darkOutlineMask(gray, w, h, letterMax, buffers, mask) {
   return { count, letterH: typicalHeight(heights) };
 }
 
-// Coloured letters with a white outline (common in Japanese videos: pink / red / blue text, white border).
-// The white outline of each letter is a letter-sized ring; the letter is the darker pixels the ring encloses.
+// Letters inside an outline that is bright on `plane`: brightness for coloured letters with a white outline (common in
+// Japanese videos: pink / red / blue text, white border), tint for a pink outline. The outline of each letter is a letter-sized ring; the letter is the darker pixels the ring encloses.
 // A ring inside another letter's ring (around the counter of あ, の, o) encloses background, which is left out.
-function whiteOutlineMask(gray, w, h, letterMax, buffers, mask) {
+function outlineMask(plane, w, h, letterMax, buffers, mask, { level, darker }) {
   const { labels, holeOwner, innerHole } = buffers;
-  const { patches } = labelPatches(gray, w, h, WHITE, buffers);
+  const { patches } = labelPatches(plane, w, h, level, buffers);
   // Biggest first, so an outer ring claims its enclosed pixels before the rings inside it are looked at
   const rings = patches.filter((p) => p.size >= 8 && p.height >= 6 && letterSized(p, h, letterMax))
     .sort((a, b) => (b.maxX - b.minX) * (b.maxY - b.minY) - (a.maxX - a.minX) * (a.maxY - a.minY));
@@ -235,24 +243,138 @@ function whiteOutlineMask(gray, w, h, letterMax, buffers, mask) {
   }
 
   let count = 0;
+  let big = 0; // pixels in patches too large for a letter
+  for (const p of patches) if (!letterSized(p, h, letterMax)) big += p.size;
   const heights = [];
+  const letters = [];
   for (const { ring, holes } of outer) {
-    const fill = holes.filter((i) => holeOwner[i] === ring.label && !innerHole[i] && gray[i] < WHITE);
+    const fill = holes.filter((i) => holeOwner[i] === ring.label && !innerHole[i] && plane[i] < level);
     if (fill.length < ring.size * 0.2) continue; // a white patch with no letter inside
-    const fillMean = fill.reduce((n, i) => n + gray[i], 0) / fill.length;
-    if (fillMean > ring.mean - FILL_DARKER) continue;
-    for (const i of fill) mask[i] = 1;
+    const fillMean = fill.reduce((n, i) => n + plane[i], 0) / fill.length;
+    if (fillMean > ring.mean - darker) continue;
+    let x0 = w, x1 = 0, y0 = h, y1 = 0;
+    for (const i of fill) {
+      mask[i] = 1;
+      const x = i % w, y = (i - x) / w;
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+      if (y < y0) y0 = y;
+      if (y > y1) y1 = y;
+    }
     count += fill.length;
     heights.push(ring.height);
+    letters.push({ ...ring, solid: fill.length / ((x1 - x0 + 1) * (y1 - y0 + 1)) });
   }
-  return { count, letterH: typicalHeight(heights) };
+  return { count, letterH: typicalHeight(heights), rings: letters, big };
+}
+
+// Letters with a pink / red / purple outline. In brightness pink equals skin, so the outline is looked for on the tint
+// plane. Colour is stored at half resolution: brightness then redraws the letter's edge where it can.
+function tintOutlineMask(gray, w, h, letterMax, buffers, mask) {
+  const { tint, tintHist: hist } = buffers;
+  // Tint of the strongest quarter of the pixels tinted at least `from`: the core of the outlines (0 = hardly any)
+  const coreTint = (from) => {
+    let left = 0;
+    for (let v = from; v < 256; v++) left += hist[v];
+    if (left < 60) return 0;
+    let v = 255;
+    for (left /= 4; v > from && (left -= hist[v]) > 0;) v--;
+    return v;
+  };
+  const none = { count: 0, letterH: 0, level: 256 };
+  let top = coreTint(TINT);
+  if (!top) return none;
+  // Half the outline's tint, so the colour blurred into the letters does not fill them in
+  let level = Math.max(TINT, Math.round(top / 2));
+  let found = outlineMask(tint, w, h, letterMax, buffers, mask, { level, darker: level / 2 });
+  // Pink cloth behind (part of) a stronger pink outline: look again between the two and add what that finds
+  const stronger = found.big > letterMax * letterMax ? coreTint(Math.min(255, top + 12)) : 0;
+  if (stronger) {
+    const { clothMask } = buffers;
+    const onCloth = outlineMask(tint, w, h, letterMax, buffers, clothMask, { level: Math.round((top + stronger) / 2), darker: 12 });
+    if (onCloth.count) {
+      let count = 0;
+      for (let i = 0; i < w * h; i++) count += mask[i] |= clothMask[i];
+      level = Math.round((top + stronger) / 2);
+      top = stronger;
+      found = { count, letterH: Math.max(found.letterH, onCloth.letterH), rings: [...found.rings, ...onCloth.rings] };
+    }
+  }
+  // A solid spot in a ring with no other ring next to it is an object (a ring, a highlight on something pink), not a letter
+  const apart = (a, b) => Math.max(b.minX - a.maxX, a.minX - b.maxX, b.minY - a.maxY, a.minY - b.maxY);
+  for (const r of found.rings) {
+    if (r.solid < 0.7 || found.rings.some((o) => apart(r, o) > 0 && apart(r, o) < 1.5 * Math.max(r.height, o.height))) continue;
+    for (let y = r.minY; y <= r.maxY; y++) {
+      for (let x = r.minX; x <= r.maxX; x++) {
+        found.count -= mask[y * w + x];
+        mask[y * w + x] = 0;
+      }
+    }
+  }
+  if (!found.count) return none;
+
+  // Brightness of the letters and of the outline (medians)
+  const fillHist = new Uint32Array(256), ringHist = new Uint32Array(256);
+  let ringCount = 0;
+  const near = buffers.innerHole.fill(0); // the letters and two pixels around them
+  for (let i = 0; i < w * h; i++) {
+    if (!mask[i]) continue;
+    fillHist[gray[i]]++;
+    const x = i % w, y = (i - x) / w;
+    for (let yy = Math.max(0, y - 2); yy <= Math.min(h - 1, y + 2); yy++) {
+      for (let xx = Math.max(0, x - 2); xx <= Math.min(w - 1, x + 2); xx++) {
+        const n = yy * w + xx;
+        if (near[n]) continue;
+        near[n] = 1;
+        if (tint[n] >= top * 0.8) { ringHist[gray[n]]++; ringCount++; }
+      }
+    }
+  }
+  const median = (values, total) => {
+    let v = 0;
+    for (let left = total / 2; v < 255 && (left -= values[v]) > 0;) v++;
+    return v;
+  };
+  const fillLuma = median(fillHist, found.count), ringLuma = median(ringHist, ringCount);
+  if (!ringCount || Math.abs(fillLuma - ringLuma) < TINT_LUMA) return { count: found.count, letterH: found.letterH, level };
+  let count = 0;
+  for (let i = 0; i < w * h; i++) {
+    mask[i] = near[i] && Math.abs(gray[i] - fillLuma) < Math.abs(gray[i] - ringLuma) ? 1 : 0;
+    count += mask[i];
+  }
+  return { count, letterH: found.letterH, level };
 }
 
 // 1 on the letters of the subtitle, in whichever style finds more letter pixels in this frame.
-// `mode` tells blockImage how to draw them.
-function textMask(gray, w, h, letterMax, buffers, mask) {
+// `mode` tells blockImage how to draw them. `frame` = brightness, Cb and Cr planes, one after the other.
+function textMask(frame, w, h, letterMax, buffers, mask) {
+  const size = w * h;
+  const gray = frame.subarray(0, size);
+  const cbPlane = frame.subarray(size, 2 * size), crPlane = frame.subarray(2 * size);
+  const { tint, tintHist, white: whitePlane } = buffers;
+  tint.fill(0);
+  tintHist.fill(0);
+  whitePlane.set(gray);
+  for (let i = 0; i < size; i++) {
+    const cr = crPlane[i];
+    if (cr <= 128) continue;
+    // Cb + Cr is neutral for white, grey, black and for skin (little blue, much red), high for pink, red and purple
+    const t = cbPlane[i] + cr - 256;
+    if (t >= TINT) {
+      tint[i] = t;
+      tintHist[t]++;
+    } else if (gray[i] >= WHITE && cr > 138 && cbPlane[i] < 114) whitePlane[i] = gray[i] - SKIN_DIM;
+  }
   const dark = darkOutlineMask(gray, w, h, letterMax, buffers, mask);
-  const white = whiteOutlineMask(gray, w, h, letterMax, buffers, buffers.fillMask);
+  const white = outlineMask(whitePlane, w, h, letterMax, buffers, buffers.fillMask, { level: WHITE, darker: FILL_DARKER });
+  const tinted = tintOutlineMask(gray, w, h, letterMax, buffers, buffers.tintMask);
+  // Light pink outlines are bright enough to be taken for part of a white letter
+  let pinkInDark = 0;
+  if (tinted.count) for (let i = 0; i < size; i++) if (mask[i] && tint[i] >= tinted.level) pinkInDark++;
+  if (tinted.count > white.count && (tinted.count > dark.count || pinkInDark > dark.count * 0.2)) {
+    mask.set(buffers.tintMask);
+    return { count: tinted.count, letterH: tinted.letterH, mode: 'whiteOutline' };
+  }
   if (white.count > dark.count) {
     mask.set(buffers.fillMask);
     return { ...white, mode: 'whiteOutline' };
@@ -526,6 +648,7 @@ function mergeSegments(segments) {
       // Keep the reading from the longer stretch: it had the clearest frame
       if (seg.endTime - seg.startTime > last.endTime - last.startTime) last.text = seg.text;
       last.endTime = seg.endTime;
+      if (last.cover && seg.cover) last.cover = union(last.cover, seg.cover);
       continue;
     }
     out.push({ ...seg });
@@ -650,8 +773,8 @@ async function ocrVideo({ videoPath, language = 'en', region = 'bottom', engine 
 
     const w = Math.min(MAX_WIDTH, info.width) & ~1;
     const h = Math.max(2, Math.round((info.height * (bottom - top) * w) / info.width) & ~1);
-    const frameSize = w * h;
-    const vf = `fps=${FPS},crop=iw:ih*${bottom - top}:0:ih*${top},scale=${w}:${h},format=gray`;
+    const frameSize = w * h * 3; // brightness, Cb, Cr
+    const vf = `fps=${FPS},crop=iw:ih*${bottom - top}:0:ih*${top},scale=${w}:${h},format=yuv444p`;
     proc = spawn(getFfmpegPath(), ['-hide_banner', '-loglevel', 'error', '-i', videoPath, '-an', '-vf', vf, '-f', 'rawvideo', 'pipe:1'],
       { windowsHide: true });
     signal?.addEventListener('abort', onAbort, { once: true });
@@ -680,13 +803,19 @@ async function ocrVideo({ videoPath, language = 'en', region = 'bottom', engine 
       const box = { x0: toX(block.x0), x1: toX(block.x1), y0: toY(block.y0), y1: toY(block.y1) };
       const x = (box.x0 + box.x1) / 2;
       const y = (box.y0 + box.y1) / 2;
+      // The original text with its outline, for a box that hides it (mask and grid leave most of the outline out)
+      const edge = Math.max(3, 0.2 * block.letterH);
+      const cover = {
+        x0: Math.max(0, toX(t.extent.x0 - edge)), x1: Math.min(100, toX(t.extent.x1 + edge)),
+        y0: Math.max(0, toY(t.extent.y0 - edge)), y1: Math.min(100, toY(t.extent.y1 + edge)),
+      };
       const img = blockImage(block);
       pendingOcr++;
       ocrQueue = ocrQueue.then(async () => {
         try {
           if (signal?.aborted) return;
           const text = cleanText(await read(img), language);
-          if (text) segments.push({ startTime: t.start / FPS, endTime, text, x, y, box });
+          if (text) segments.push({ startTime: t.start / FPS, endTime, text, x, y, box, cover });
         } finally {
           pendingOcr--;
         }
@@ -694,14 +823,19 @@ async function ocrVideo({ videoPath, language = 'en', region = 'bottom', engine 
     };
 
     let frameIndex = 0;
-    let buf = Buffer.alloc(0);
+    const frame = Buffer.alloc(frameSize);
+    const gray = frame.subarray(0, w * h);
+    let filled = 0;
     let lastReport = 0;
-    const mask = new Uint8Array(frameSize);
+    const mask = new Uint8Array(w * h);
     for await (const chunk of proc.stdout) {
-      buf = buf.length ? Buffer.concat([buf, chunk]) : chunk;
-      while (buf.length >= frameSize) {
-        const gray = buf.subarray(0, frameSize);
-        const { count, letterH, mode } = textMask(gray, w, h, letterMax, buffers, mask);
+      for (let used = 0; used < chunk.length;) {
+        const n = chunk.copy(frame, filled, used);
+        used += n;
+        filled += n;
+        if (filled < frameSize) break;
+        filled = 0;
+        const { count, letterH, mode } = textMask(frame, w, h, letterMax, buffers, mask);
         let blocks = count && letterH ? findBlocks(gray, mask, w, h, letterH) : [];
         // Pieces of one subtitle (its middle lost against the background in this frame) inside the area an open
         // track has covered are one block again
@@ -712,7 +846,6 @@ async function ocrVideo({ videoPath, language = 'en', region = 'bottom', engine 
           blocks = [...blocks.filter((b) => !inside.includes(b)), joined];
         }
         for (const b of blocks) b.mode = mode;
-        buf = buf.subarray(frameSize);
 
         // Each block continues the open track in the same place if its text did not change, or starts a new one
         const matched = new Set();
@@ -791,6 +924,8 @@ async function ocrVideo({ videoPath, language = 'en', region = 'bottom', engine 
         // Placed where the original was, so subtitles that move around the picture keep their place
         x: Math.round(s.x * 10) / 10, y: Math.round(s.y * 10) / 10, fontSize: 24, fontFamily: 'Montserrat', color: '#ffffff', hasBox: false,
         backgroundColor: '#000000', bold: true, italic: false, outlineColor: '#000000', outlineWidth: 2,
+        // Where the original text is, in % of the picture: a translation with a background box hides it
+        cover: Object.fromEntries(Object.entries(s.cover).map(([k, v]) => [k, Math.round(v * 100) / 100])),
       }));
     onProgress?.({ status: 'done', message: `Đã đọc được ${subtitles.length} câu`, percent: 100 });
     return { success: true, subtitles, language };

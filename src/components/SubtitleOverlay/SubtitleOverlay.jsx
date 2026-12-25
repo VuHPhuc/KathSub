@@ -1,5 +1,8 @@
 import React, { useCallback, useRef } from 'react';
-import useStore, { DEFAULT_BOX_WIDTH, BOX_WIDTH_MIN, BOX_WIDTH_MAX, startDragGesture } from '../../store/subtitleStore';
+import { useShallow } from 'zustand/react/shallow';
+import useStore, { activeItem, useFields, DEFAULT_BOX_WIDTH, BOX_WIDTH_MIN, BOX_WIDTH_MAX, startDragGesture } from '../../store/subtitleStore';
+import { UNIT, STICKER_BASE, BADGE_FONT, BADGE_PAD_X, BADGE_PAD_Y } from '../../utils/overlayImage';
+import { coverOf, frameView, pxPerUnit, subtitleStyles } from '../../utils/subtitleLayout';
 
 /**
  * Renders active subtitles AND active icon/sticker overlays over the video.
@@ -7,18 +10,36 @@ import useStore, { DEFAULT_BOX_WIDTH, BOX_WIDTH_MIN, BOX_WIDTH_MAX, startDragGes
  */
 export default function SubtitleOverlay({ videoDims }) {
   const {
-    getActiveSubtitles, updateSubtitle, selectedId, selectSubtitle,
-    getActiveOverlays, updateOverlay, selectedOverlayId, selectOverlay, deleteOverlay,
-    selectedTrackType,
-  } = useStore();
+    updateSubtitle, selectedId, selectSubtitle, updateOverlay, selectedOverlayId, selectOverlay, deleteOverlay, selectedTrackType,
+  } = useFields(
+    'updateSubtitle', 'selectedId', 'selectSubtitle', 'updateOverlay', 'selectedOverlayId', 'selectOverlay', 'deleteOverlay', 'selectedTrackType'
+  );
 
-  const activeSubtitles = getActiveSubtitles();
-  const activeOverlays = getActiveOverlays();
+  const activeSubtitles = useStore(useShallow((s) => s.getActiveSubtitles()));
+  const activeOverlays = useStore(useShallow((s) => s.getActiveOverlays()));
+  const picture = useStore((s) => s.picture);
+  const item = useStore(activeItem);
 
   if (!videoDims.w) return null;
+  const view = frameView(item?.info, picture, item?.config ?? {});
 
   return (
     <div className="subtitle-overlay" id="subtitle-overlay">
+      {/* ── Boxes over the original text, below every subtitle (buildASS draws the same) ── */}
+      {activeSubtitles.map((sub) => {
+        const box = coverOf(sub, view);
+        return box && (
+          <div
+            key={`cover-${sub.id}`}
+            className="subtitle-cover"
+            style={{
+              position: 'absolute', left: `${box.x0}%`, top: `${box.y0}%`, width: `${box.x1 - box.x0}%`, height: `${box.y1 - box.y0}%`,
+              backgroundColor: sub.backgroundColor || '#000000',
+            }}
+          />
+        );
+      })}
+
       {/* ── Subtitle Elements ──────────────────────────────────────────────── */}
       {activeSubtitles.map((sub) => (
         <DraggableSubtitle
@@ -55,7 +76,7 @@ function DraggableSubtitle({ sub, videoDims, isSelected, onSelect, onMove, onRes
   const dragRef = useRef(null);
   const startRef = useRef(null);
 
-  const { x, y, text, fontSize, fontFamily, color, backgroundColor, bold, italic, outlineColor, outlineWidth, hasBox } = sub;
+  const { x, y, text } = sub;
   const boxWidth = sub.boxWidth ?? DEFAULT_BOX_WIDTH;
 
   // Position in px
@@ -115,31 +136,18 @@ function DraggableSubtitle({ sub, videoDims, isSelected, onSelect, onMove, onRes
     window.addEventListener('mouseup', onMouseUp);
   }, [boxWidth, videoDims, onResize]);
 
-  const oColor = outlineColor || '#000000';
-  const textShadowOutline = `-2px -2px 0 ${oColor}, 2px -2px 0 ${oColor}, -2px 2px 0 ${oColor}, 2px 2px 0 ${oColor}, -1px 0 0 ${oColor}, 1px 0 0 ${oColor}, 0 -1px 0 ${oColor}, 0 1px 0 ${oColor}, 0 2px 5px rgba(0,0,0,0.85)`;
-
-  const textStyle = {
-    fontFamily: fontFamily ? `${fontFamily}, sans-serif` : 'Montserrat, sans-serif',
-    fontSize: `${fontSize}px`,
-    color: color || '#ffffff',
-    backgroundColor: hasBox ? (backgroundColor || 'rgba(0, 0, 0, 0.75)') : 'transparent',
-    padding: hasBox ? '4px 12px' : '2px 4px',
-    borderRadius: hasBox ? '4px' : '0px',
-    fontWeight: bold ? '700' : '400',
-    fontStyle: italic ? 'italic' : 'normal',
-    textShadow: textShadowOutline,
-  };
+  const styles = subtitleStyles(sub, videoDims);
 
   return (
     <div
       ref={dragRef}
       className={`subtitle-box${isSelected ? ' selected' : ''}`}
       // max-content + max-width: an absolute box centred on x would otherwise wrap at the space right of x (half the video)
-      style={{ left: pxX, top: pxY, maxWidth: (boxWidth / 100) * videoDims.w }}
+      style={{ left: pxX, top: pxY, ...styles.box }}
       onMouseDown={handleMouseDown}
       id={`overlay-sub-${sub.id}`}
     >
-      <span className="subtitle-text" style={textStyle}>
+      <span className="subtitle-text" style={styles.text}>
         {text || ''}
       </span>
       {isSelected && (
@@ -171,8 +179,8 @@ function DraggableIconOverlay({ overlay, videoDims, isSelected, onSelect, onMove
   const pxX = videoDims.x + (x / 100) * videoDims.w;
   const pxY = videoDims.y + (y / 100) * videoDims.h;
 
-  const baseSize = 48; // Base pixel size for scale=1
-  const currentSize = baseSize * scale;
+  const px = UNIT * pxPerUnit(videoDims) * scale; // same sizes as utils/overlayImage.js draws for the export
+  const currentSize = STICKER_BASE * px;
 
   // Move drag handler
   const handleMouseDown = useCallback((e) => {
@@ -251,8 +259,9 @@ function DraggableIconOverlay({ overlay, videoDims, isSelected, onSelect, onMove
         <div
           className="icon-overlay-badge"
           style={{
-            fontSize: `${16 * scale}px`,
-            padding: `${4 * scale}px ${10 * scale}px`,
+            fontSize: BADGE_FONT * px,
+            padding: `${BADGE_PAD_Y * px}px ${BADGE_PAD_X * px}px`,
+            borderRadius: 6 * px,
           }}
         >
           {content}
@@ -269,7 +278,6 @@ function DraggableIconOverlay({ overlay, videoDims, isSelected, onSelect, onMove
       {/* When selected: resize handle and delete button */}
       {isSelected && (
         <>
-          <div className="icon-overlay-label">Icon 🎨</div>
           <button
             className="icon-overlay-del-btn"
             onClick={(e) => {

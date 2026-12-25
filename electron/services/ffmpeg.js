@@ -38,17 +38,37 @@ function getFfmpegPath() {
 
 ffmpeg.setFfmpegPath(getFfmpegPath());
 
+// ─── Bundled fonts ───────────────────────────────────────────────────────────
+
+// Folder with the fonts of the preview (src/index.css), for libass; null when there is none. ffmpeg is another process
+// and cannot read inside app.asar: the packaged app unpacks dist/fonts (package.json asarUnpack).
+function getFontsDir() {
+  const root = path.join(__dirname, '..', '..');
+  const unpacked = root.replace(/app\.asar$/, 'app.asar.unpacked');
+  const candidates = unpacked !== root ? [path.join(unpacked, 'dist', 'fonts')] : [path.join(root, 'public', 'fonts'), path.join(root, 'dist', 'fonts')];
+  return candidates.find((dir) => {
+    try {
+      return fs.readdirSync(dir).some((f) => /\.ttf$/i.test(f));
+    } catch (_) {
+      return false;
+    }
+  }) || null;
+}
+
+// A path as the value of a filter option inside -filter_complex. ffmpeg unescapes it twice: the graph, then the option.
+const escapeFilterPath = (p) => p.replace(/\\/g, '/').replace(/([\\:'])/g, '\\$1').replace(/([\\'[\],;])/g, '\\$1');
+
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
 function pad2(n) { return String(n).padStart(2, '0'); }
 function pad3(n) { return String(n).padStart(3, '0'); }
 
 function toSRTTime(seconds) {
-  const h  = Math.floor(seconds / 3600);
-  const m  = Math.floor((seconds % 3600) / 60);
-  const s  = Math.floor(seconds % 60);
-  const ms = Math.round((seconds % 1) * 1000);
-  return `${pad2(h)}:${pad2(m)}:${pad2(s)},${pad3(ms)}`;
+  // Round once, on the whole value: rounding only the fraction turned 1.9996 into "00:00:01,1000"
+  const total = Math.max(0, Math.round((Number(seconds) || 0) * 1000));
+  const ms = total % 1000;
+  const sec = Math.floor(total / 1000);
+  return `${pad2(Math.floor(sec / 3600))}:${pad2(Math.floor((sec % 3600) / 60))}:${pad2(sec % 60)},${pad3(ms)}`;
 }
 
 function toVTTTime(seconds) {
@@ -62,15 +82,6 @@ function toASSTime(seconds) {
   const s  = Math.floor(seconds % 60);
   const cs = Math.floor((seconds % 1) * 100);
   return `${h}:${pad2(m)}:${pad2(s)}.${pad2(cs)}`;
-}
-
-function parseTimemark(tm) {
-  if (!tm || tm === 'N/A') return 0;
-  const parts = String(tm).trim().split(':');
-  if (parts.length === 3) {
-    return (parseFloat(parts[0]) || 0) * 3600 + (parseFloat(parts[1]) || 0) * 60 + (parseFloat(parts[2]) || 0);
-  }
-  return 0;
 }
 
 function colorToAss(colorStr) {
@@ -116,6 +127,14 @@ function colorToAss(colorStr) {
   return `&H${assA}${assB}${assG}${assR}`;
 }
 
+// Tag for colour n (1 text, 3 outline, 4 background). The alpha needs a tag of its own: with it in the colour tag, half
+// transparent black came out as white.
+function colorTag(n, colorStr) {
+  const ass = colorToAss(colorStr);
+  const alpha = ass.slice(2, 4);
+  return `\\${n}c&H00${ass.slice(4)}${alpha === '00' ? '' : `\\${n}a&H${alpha}&`}`;
+}
+
 function buildSRT(subtitles) {
   const sorted = [...subtitles].sort((a, b) => a.startTime - b.startTime);
   return sorted.map((sub, i) =>
@@ -131,25 +150,57 @@ function buildVTT(subtitles) {
   return `WEBVTT\n\n${body}\n`;
 }
 
-function buildASS(subtitles, resX = 1920, resY = 1080) {
+// PlayRes must have the aspect of the picture it is burned into, or libass stretches the letters. The short
+// side is always 1080, so one font size looks the same on a 16:9 and a 9:16 picture.
+function assResolution(width, height) {
+  if (!(width > 0) || !(height > 0)) return { resX: 1920, resY: 1080 };
+  return width >= height
+    ? { resX: Math.round((1080 * width) / height), resY: 1080 }
+    : { resX: 1080, resY: Math.round((1080 * height) / width) };
+}
+
+// Text libass draws letter by letter, as the preview shows it: `{` would open a tag and hide what follows, `\n` typed as
+// two characters would break the line (a word joiner after the backslash prevents it), blanks at the ends of a line would
+// be dropped and an empty line made half as high (\h is a blank that stays). A line break at the very end shows nothing.
+const literalText = (text) => text.replace(/\r?\n$/, '').split(/\r?\n/).map((line) => line
+  .replace(/\\/g, '\\\u2060').replace(/\{/g, '\\{')
+  .replace(/^ +| +$/g, (blanks) => '\\h'.repeat(blanks.length)) || '\\h').join('\\N');
+
+// WrapStyle 1 fills each line before starting the next, like the browser does in the preview; 0 would even the lines out.
+// burn: for the video itself, not for a file the user keeps. Subtitles marked `wrapped` come with the lines of the
+// preview (src/utils/subtitleLayout.js) and are not wrapped again (\q2). Their background is one box around all lines, as
+// in the preview: BorderStyle 4, which only libass knows. Other players get 3, a box around each line.
+// Subtitles with a `cover` (% of the picture, set by burnSubtitles) also get a plain box over the original text there,
+// below every text. A file the user keeps has none.
+function buildASS(subtitles, resX = 1920, resY = 1080, { burn = false } = {}) {
   const sorted = [...subtitles].sort((a, b) => a.startTime - b.startTime);
 
   const header = `[Script Info]
 Title: KathSub Generated Subtitles
 ScriptType: v4.00+
-WrapStyle: 0
+WrapStyle: 1
 ScaledBorderAndShadow: yes
+Kerning: yes
 PlayResX: ${resX}
 PlayResY: ${resY}
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
 Style: Default,Montserrat,54,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,3,1,5,20,20,20,1
-Style: Boxed,Montserrat,54,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,3,10,0,5,20,20,20,1
+Style: Boxed,Montserrat,54,&H00FFFFFF,&H000000FF,&H00000000,${burn ? '&H00000000,-1,0,0,0,100,100,0,0,4,0,10' : '&H80000000,-1,0,0,0,100,100,0,0,3,10,0'},5,20,20,20,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 `;
+
+  const covered = burn ? sorted.filter((sub) => sub.hasBox && sub.cover) : [];
+  const covers = covered.map(({ startTime, endTime, backgroundColor, cover }) => {
+    const x0 = Math.floor((cover.x0 / 100) * resX), y0 = Math.floor((cover.y0 / 100) * resY);
+    const w = Math.ceil((cover.x1 / 100) * resX) - x0, h = Math.ceil((cover.y1 / 100) * resY) - y0;
+    const tags = `{\\an7\\pos(${x0},${y0})\\bord0\\shad0${colorTag(1, backgroundColor || '#000000')}\\p1}`;
+    return `Dialogue: 0,${toASSTime(startTime)},${toASSTime(endTime)},Default,,0,0,0,,${tags}m 0 0 l ${w} 0 ${w} ${h} 0 ${h}`;
+  });
+  const layer = covers.length ? 1 : 0;
 
   const events = sorted.map((sub) => {
     const start = toASSTime(sub.startTime);
@@ -157,9 +208,9 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
     const rawFont = sub.fontFamily || 'Montserrat';
     const fontName = rawFont.split(',')[0].trim().replace(/['"]/g, '');
-    const fontSize = Math.round((sub.fontSize || 24) * 2.2);
+    const fontSize = Number(((sub.fontSize || 24) * 2.2).toFixed(2)); // a whole number could break a line elsewhere than the preview
 
-    const primaryColor = colorToAss(sub.color || '#ffffff');
+    const primaryColor = colorTag(1, sub.color || '#ffffff');
     const posX = Math.round(((sub.x ?? 50) / 100) * resX);
     const posY = Math.round(((sub.y ?? 84) / 100) * resY);
 
@@ -171,27 +222,32 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
     if (sub.hasBox) {
       styleName = 'Boxed';
-      // In ASS BorderStyle=3, \3c acts as the box background color, \bord10 provides border padding around text
-      const boxBgColor = colorToAss(sub.backgroundColor || '#000000');
-      tags = `{\\an5\\pos(${posX},${posY})\\fn${fontName}\\fs${fontSize}${bold}${italic}\\1c${primaryColor}\\3c${boxBgColor}\\bord10}`;
+      // The box takes the outline's colour and width as its own colour and padding in BorderStyle 3, the shadow's in 4.
+      // boxPad: measured in the preview where its box is wider than the text
+      const box = sub.backgroundColor || '#000000';
+      const boxTags = burn ? `${colorTag(4, box)}\\bord0\\xshad${sub.boxPad ?? 10}\\yshad10` : `${colorTag(3, box)}\\bord10`;
+      tags = `{\\an5\\pos(${posX},${posY})\\fn${fontName}\\fs${fontSize}${bold}${italic}${primaryColor}${boxTags}}`;
     } else {
       styleName = 'Default';
       // In ASS BorderStyle=1, \3c is outline color, \bord is text outline width
-      const outlineColor = colorToAss(sub.outlineColor || '#000000');
+      const outlineColor = colorTag(3, sub.outlineColor || '#000000');
       const outlineW = sub.outlineWidth ? `\\bord${Math.round(sub.outlineWidth * 1.5)}` : '\\bord3';
-      tags = `{\\an5\\pos(${posX},${posY})\\fn${fontName}\\fs${fontSize}${bold}${italic}\\1c${primaryColor}\\3c${outlineColor}${outlineW}}`;
+      tags = `{\\an5\\pos(${posX},${posY})\\fn${fontName}\\fs${fontSize}${bold}${italic}${primaryColor}${outlineColor}${outlineW}}`;
     }
 
-    const textFormatted = (sub.text || '').replace(/\r?\n/g, '\\N');
+    const text = burn ? (sub.wrapped ? '{\\q2}' : '') + literalText(sub.text || '') : (sub.text || '').replace(/\r?\n/g, '\\N');
 
-    // libass wraps at PlayResX minus the side margins, even with \pos: the editor's box width becomes the margins
+    // libass wraps at PlayResX minus the side margins, even with \pos: the editor's box width becomes the margins.
+    // In the preview the padding of a background box (10) is part of that width. libass measures a line by its ink,
+    // the browser by its advance, which is wider by the blank beside the outer letters: 0.075 of the font size on average.
+    // Only an exported .ass and lines that could not be measured (not `wrapped`) still depend on this.
     const boxWidth = Math.max(30, Math.min(100, sub.boxWidth ?? 80));
-    const marginLR = Math.round((resX * (100 - boxWidth)) / 200);
+    const marginLR = Math.round((resX * (100 - boxWidth)) / 200 + (sub.hasBox ? 10 : 0) + (0.075 * fontSize) / 2);
 
-    return `Dialogue: 0,${start},${end},${styleName},,${marginLR},${marginLR},0,,${tags}${textFormatted}`;
+    return `Dialogue: ${layer},${start},${end},${styleName},,${marginLR},${marginLR},0,,${tags}${text}`;
   });
 
-  return header + events.join('\n') + '\n';
+  return header + [...covers, ...events].join('\n') + '\n';
 }
 
 // ─── Extract audio for Whisper ───────────────────────────────────────────────
@@ -259,7 +315,7 @@ async function exportSubtitle(subtitles, outputPath, format) {
   }
 }
 
-// ─── Burn subtitles & icon overlays into video ──────────────────────────────
+// ─── Run ffmpeg ──────────────────────────────────────────────────────────────
 
 const activeCommands = new Set();
 
@@ -272,103 +328,77 @@ function cancelAll() {
   activeCommands.clear();
 }
 
-async function burnSubtitles(videoPath, subtitles = [], overlays = [], outputPath, duration = 0, onProgress) {
-  if (typeof duration === 'function' && !onProgress) {
-    onProgress = duration;
-    duration = 0;
-  }
-  const tempFiles = [];
+// Runs ffmpeg with `args` and never rejects: { success, stdout?, stderr } · CANCELLED_RESULT when `signal` aborted
+// · { success: false, error }. duration (s) turns -progress lines into onProgress(0..99); capture returns stdout;
+// input is written to stdin; ok(code, stderr) can accept an exit code other than 0 (probing exits with 1).
+// stderr: the end of the log, enough for error messages; with fullLog all of it (up to LOG_MAX), for what ffmpeg says
+// about the input, which a file with many chapters or subtitle tracks pushes far up.
+// allPictures: for a job that encodes a video. ffmpeg can drop pictures on the way to the file and still exit with 0;
+// that becomes a failure.
+const LOG_TAIL = 16000;
+const LOG_MAX = 16e6;
 
-  try {
-    const cmd = ffmpeg(videoPath);
-    activeCommands.add(cmd);
-    const filterComplex = [];
-    let currentStream = '0:v';
+// ffmpeg's statistics (-loglevel verbose, at the very end of the log) count what the encoder made and what reached the
+// file. Unlike a comparison with the length of the source, they do not blame the job for a damaged source.
+function lostPictures(log) {
+  const [, made, written] = log.match(/Output stream #\d+:\d+ \(video\): (\d+) frames encoded; (\d+) packets muxed/) || [];
+  return Number(written) < Number(made);
+}
 
-    // 1. Process Overlay Images / Icons
-    if (overlays && overlays.length > 0) {
-      overlays.forEach((ov, i) => {
-        if (!ov.imageDataUrl) return;
-        const matches = ov.imageDataUrl.match(/^data:([A-Za-z-+\/]+);base64,(.+)$/);
-        if (!matches || matches.length !== 3) return;
+// Lines of successful jobs that only sound like an error: libass trying the licence texts beside the bundled fonts as
+// fonts and looking for a letter in the next font, sound formats without a parser, the statistics' "0 decode errors"
+const HARMLESS = /Error opening memory font '.*\.txt'\s*$|Glyph 0x[\da-f]+ not found|parser not found for codec|\d decode errors/i;
 
-        const buffer = Buffer.from(matches[2], 'base64');
-        const tempImg = path.join(os.tmpdir(), `kath_ov_${Date.now()}_${i}.png`);
-        fs.writeFileSync(tempImg, buffer);
-        tempFiles.push(tempImg);
-
-        cmd.input(tempImg).inputOptions(['-loop 1']);
-        const inputIdx = tempFiles.length; // 1, 2, 3...
-        const nextStream = `v_ov_${i}`;
-        const xPct = (ov.x ?? 50) / 100;
-        const yPct = (ov.y ?? 50) / 100;
-        const startTime = (ov.startTime || 0).toFixed(2);
-        const endTime = (ov.endTime || 999999).toFixed(2);
-
-        filterComplex.push(
-          `[${currentStream}][${inputIdx}:v]overlay=x=(main_w*${xPct})-(overlay_w/2):y=(main_h*${yPct})-(overlay_h/2):enable='between(t\\,${startTime}\\,${endTime})':shortest=0[${nextStream}]`
-        );
-        currentStream = nextStream;
-      });
+function runFfmpeg(args, { signal, duration = 0, onProgress, capture = false, input = null, cwd, ok, fullLog = false, allPictures = false } = {}) {
+  return new Promise((resolve) => {
+    if (signal?.aborted) return resolve({ ...CANCELLED_RESULT });
+    const { spawn } = require('child_process');
+    const full = ['-hide_banner', ...(input ? [] : ['-nostdin']), ...(onProgress ? ['-progress', 'pipe:1', '-nostats'] : []), ...(allPictures ? ['-loglevel', 'verbose'] : []), ...args];
+    let child;
+    try {
+      child = spawn(getFfmpegPath(), full, { windowsHide: true, cwd, stdio: [input ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
+    } catch (err) {
+      return resolve({ success: false, error: err.message });
     }
-
-    // 2. Process Subtitles via ASS
-    if (subtitles && subtitles.length > 0) {
-      const tempAss = path.join(os.tmpdir(), `kathsub_burn_${Date.now()}.ass`);
-      fs.writeFileSync(tempAss, buildASS(subtitles), 'utf8');
-      tempFiles.push(tempAss);
-
-      const escapedAss = tempAss.replace(/\\/g, '/').replace(/:/g, '\\:');
-      const nextStream = `v_sub`;
-      filterComplex.push(`[${currentStream}]subtitles='${escapedAss}'[${nextStream}]`);
-      currentStream = nextStream;
-    }
-
-    if (filterComplex.length > 0) {
-      cmd.complexFilter(filterComplex, currentStream);
-    }
-
-    const outputOpts = [
-      '-map 0:a?',
-      '-c:v libx264',
-      '-preset veryfast',
-      '-crf 22',
-      '-pix_fmt yuv420p',
-      '-c:a aac',
-      '-b:a 192k',
-    ];
-
-    return new Promise((resolve) => {
-      cmd
-        .outputOptions(outputOpts)
-        .output(outputPath)
-        .on('progress', (p) => {
-          let pct = 0;
-          if (duration > 0 && p.timemark && p.timemark !== 'N/A') {
-            const currentSec = parseTimemark(p.timemark);
-            pct = Math.min(Math.round((currentSec / duration) * 100), 99);
-          } else if (typeof p.percent === 'number' && !isNaN(p.percent) && p.percent > 0) {
-            pct = Math.min(Math.round(p.percent), 99);
-          }
-          onProgress && onProgress(pct);
-        })
-        .on('end', () => {
-          activeCommands.delete(cmd);
-          tempFiles.forEach(tryUnlink);
-          onProgress && onProgress(100);
-          resolve({ success: true, outputPath });
-        })
-        .on('error', (err) => {
-          activeCommands.delete(cmd);
-          tempFiles.forEach(tryUnlink);
-          resolve({ success: false, error: err.message });
-        })
-        .run();
+    const chunks = [];
+    let stderr = '';
+    let settled = false;
+    const onAbort = () => { try { child.kill('SIGKILL'); } catch (_) {} };
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      signal?.removeEventListener('abort', onAbort);
+      activeCommands.delete(child);
+      resolve(signal?.aborted ? { ...CANCELLED_RESULT } : result);
+    };
+    child.stdout.on('data', (d) => {
+      if (capture) chunks.push(d);
+      if (!onProgress || !(duration > 0)) return;
+      const times = [...d.toString().matchAll(/out_time_(?:us|ms)=(\d+)/g)];
+      if (times.length) onProgress(Math.min(99, Math.round((Number(times[times.length - 1][1]) / 1e6 / duration) * 100)));
     });
-  } catch (err) {
-    tempFiles.forEach(tryUnlink);
-    return { success: false, error: err.message };
-  }
+    child.stderr.on('data', (d) => {
+      if (!fullLog) stderr = (stderr + d.toString()).slice(-LOG_TAIL);
+      else if (stderr.length < LOG_MAX) stderr += d.toString();
+    });
+    child.on('error', (err) => finish({ success: false, error: err.message }));
+    child.on('close', (code, killedBy) => {
+      if (code === 0 && allPictures && lostPictures(stderr)) {
+        return finish({ success: false, code: 'picturesLost', error: 'Video ghi ra bị thiếu hình nên không được giữ lại. Hãy thử lại.' });
+      }
+      if (code === 0 || ok?.(code, stderr)) return finish({ success: true, stdout: capture ? Buffer.concat(chunks) : undefined, stderr });
+      // The last lines are ffmpeg's own summary; the reason is usually the last line naming an error. There is none
+      // when ffmpeg was ended from outside or crashed.
+      const why = stderr.trim().split(/\r?\n/).reverse().find((l) => /error|invalid|no such|not found|denied|unable|failed/i.test(l) && !HARMLESS.test(l));
+      finish({ success: false, error: (why || `FFmpeg dừng giữa chừng (mã thoát ${code ?? killedBy})`).slice(0, 300) });
+    });
+    signal?.addEventListener('abort', onAbort, { once: true });
+    activeCommands.add(child);
+    if (input) {
+      child.stdin.on('error', () => {}); // ffmpeg closed early: its exit code tells
+      child.stdin.end(input);
+    }
+  });
 }
 
 function tryUnlink(p) {
@@ -496,6 +526,6 @@ function decodePeaks(videoPath, { peaksPerSecond = 100, signal } = {}) {
 }
 
 module.exports = {
-  extractAudio, exportSubtitle, burnSubtitles, cancelAll, buildSRT, buildVTT, buildASS, getFfmpegPath,
+  extractAudio, exportSubtitle, cancelAll, buildSRT, buildVTT, buildASS, assResolution, getFfmpegPath, getFontsDir, escapeFilterPath, runFfmpeg, tryUnlink, activeCommands,
   decodePeaks, createPeakAccumulator, PEAK_SAMPLE_RATE,
 };

@@ -22,6 +22,7 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 let mainWindow = null;
+let closing = false; // the window is on its way out: no new job starts (runJob)
 
 // How long closing the window may wait for the renderer's last autosave (a hung renderer must not block it)
 const CLOSE_FLUSH_MS = 2000;
@@ -49,6 +50,7 @@ try {
 function createWindow() {
   const preloadPath = path.join(__dirname, 'preload.js');
   console.log('[Main] Preload path:', preloadPath);
+  closing = false;
 
   mainWindow = new BrowserWindow({
     width: 1440,
@@ -57,7 +59,7 @@ function createWindow() {
     minHeight: 680,
     frame: false,
     titleBarStyle: 'hidden',
-    backgroundColor: '#111214',
+    backgroundColor: '#ebe2d3', // --bg-app in src/index.css
     icon: path.join(__dirname, '../build/icon.png'),
     webPreferences: {
       preload: preloadPath,
@@ -75,10 +77,15 @@ function createWindow() {
     mainWindow.loadFile(path.join(__dirname, '../dist/index.html'));
   }
 
-  // Prevent drag-and-drop navigation
-  mainWindow.webContents.on('will-navigate', (event) => {
-    event.preventDefault();
+  // Prevent drag-and-drop navigation. The page may only load itself again (the button of the crash screen); what it was
+  // waiting for then stops.
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    if (url === mainWindow?.webContents.getURL()) currentJob?.abort();
+    else event.preventDefault();
   });
+
+  // The app has one window, and links go through shell
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
 
   // Enable F12 to toggle DevTools even in production
   mainWindow.webContents.on('before-input-event', (event, input) => {
@@ -105,6 +112,10 @@ function createWindow() {
     else mainWindow?.maximize();
   });
   ipcMain.on('window-close', () => mainWindow?.close());
+  ipcMain.handle('window-mute', (event, on) => {
+    event.sender.setAudioMuted(Boolean(on));
+    return event.sender.isAudioMuted();
+  });
 
   mainWindow.on('maximize',   () => mainWindow?.webContents.send('window-state', 'maximized'));
   mainWindow.on('unmaximize', () => mainWindow?.webContents.send('window-state', 'normal'));
@@ -112,6 +123,9 @@ function createWindow() {
   // before the 3 s debounce fired), so the next start can offer it. Never holds the close longer than the timeout.
   let flushedForClose = false;
   mainWindow.on('close', (event) => {
+    // The whole job stops, not only its ffmpeg: the queue would go on to the next video, and leave half a file of it
+    closing = true;
+    currentJob?.abort();
     if (ffmpegService && typeof ffmpegService.cancelAll === 'function') {
       ffmpegService.cancelAll();
     }
@@ -129,7 +143,8 @@ function createWindow() {
     };
     const onDone = (e) => {
       if (e.sender !== win.webContents) return;
-      autosaveWriting.then(finish, finish); // the write the renderer started has to land first
+      // The write the renderer started has to land first, and the stopped job removes its unfinished files
+      Promise.allSettled([autosaveWriting, jobEnded]).then(finish);
     };
     const timer = setTimeout(finish, CLOSE_FLUSH_MS);
     ipcMain.on('close-flush-done', onDone);
@@ -243,15 +258,20 @@ app.on('window-all-closed', () => {
 
 // ─── File dialogs ─────────────────────────────────────────────────────────────
 
+// Main has no access to src/locales: the renderer tells its language, and the few texts of these dialogs carry both
+let english = false;
+ipcMain.on('ui-language', (event, language) => { english = language === 'en'; });
+const say = (vi, en) => (english ? en : vi);
+
 ipcMain.handle('open-video', async (event) => {
   try {
     const win = BrowserWindow.fromWebContents(event.sender);
     const result = await dialog.showOpenDialog(win, {
-      title: 'Chọn video',
+      title: say('Chọn video', 'Choose a video'),
       properties: ['openFile'],
       filters: [
         { name: 'Video', extensions: ['mp4', 'mkv', 'avi', 'mov', 'webm', 'flv', 'm4v', 'wmv', 'ts', 'mts', 'mpg', 'mpeg'] },
-        { name: 'Tất cả file', extensions: ['*'] },
+        { name: say('Tất cả file', 'All files'), extensions: ['*'] },
       ],
     });
     if (result.canceled || result.filePaths.length === 0) return null;
@@ -267,11 +287,11 @@ ipcMain.handle('import-subtitle', async (event) => {
   try {
     const win = BrowserWindow.fromWebContents(event.sender);
     const result = await dialog.showOpenDialog(win, {
-      title: 'Nhập file phụ đề',
+      title: say('Nhập file phụ đề', 'Import a subtitle file'),
       properties: ['openFile'],
       filters: [
-        { name: 'Phụ đề (SRT, VTT, ASS, SSA)', extensions: ['srt', 'vtt', 'ass', 'ssa'] },
-        { name: 'Tất cả file', extensions: ['*'] },
+        { name: say('Phụ đề (SRT, VTT, ASS, SSA)', 'Subtitles (SRT, VTT, ASS, SSA)'), extensions: ['srt', 'vtt', 'ass', 'ssa'] },
+        { name: say('Tất cả file', 'All files'), extensions: ['*'] },
       ],
     });
     if (result.canceled || result.filePaths.length === 0) return { success: false, canceled: true };
@@ -282,16 +302,25 @@ ipcMain.handle('import-subtitle', async (event) => {
   }
 });
 
+// A subtitle file dropped on the window; same result as import-subtitle
+ipcMain.handle('read-subtitle', async (event, filePath) => {
+  if (typeof filePath !== 'string' || !/\.(srt|vtt|ass|ssa)$/i.test(filePath)) return { success: false, code: 'notFile', error: 'Not a subtitle file' };
+  return require('./services/subtitleFile').readSubtitleFile(filePath);
+});
+
 ipcMain.handle('save-subtitle-file', async (event, defaultName) => {
   try {
     const win = BrowserWindow.fromWebContents(event.sender);
+    const wanted = path.extname(defaultName || '').slice(1).toLowerCase();
     const result = await dialog.showSaveDialog(win, {
-      title: 'Lưu file phụ đề',
+      title: say('Lưu file phụ đề', 'Save the subtitle file'),
       defaultPath: defaultName || 'subtitles.srt',
+      // The format asked for comes first: Windows shows that one and adds its extension
       filters: [
         { name: 'SRT Subtitle', extensions: ['srt'] },
         { name: 'WebVTT', extensions: ['vtt'] },
-      ],
+        { name: 'ASS / Aegisub', extensions: ['ass'] },
+      ].sort((a, b) => Number(b.extensions[0] === wanted) - Number(a.extensions[0] === wanted)),
     });
     if (result.canceled) return null;
     return result.filePath;
@@ -305,7 +334,7 @@ ipcMain.handle('save-video-file', async (event, defaultName) => {
   try {
     const win = BrowserWindow.fromWebContents(event.sender);
     const result = await dialog.showSaveDialog(win, {
-      title: 'Lưu video đã ghi phụ đề',
+      title: say('Lưu video đã ghi phụ đề', 'Save the video with subtitles'),
       defaultPath: defaultName || 'output_with_subtitles.mp4',
       filters: [{ name: 'Video MP4', extensions: ['mp4'] }],
     });
@@ -336,8 +365,9 @@ async function removeAutosave() {
   });
 }
 
-// { doc: { videoPath, subtitles, overlays }, filePath?, saveAs?, lang? } → { success, filePath } | { canceled } | { success: false, code }
-ipcMain.handle('project-save', async (event, { doc, filePath, saveAs, lang } = {}) => {
+// { doc: { videoPath, subtitles, overlays, picture, config }, filePath?, saveAs? }
+// → { success, filePath } | { canceled } | { success: false, code }
+ipcMain.handle('project-save', async (event, { doc, filePath, saveAs } = {}) => {
   try {
     if (!projectFile.isDocument(doc)) return { success: false, code: 'badData', error: 'Invalid document' };
     let target = filePath ? path.resolve(filePath) : null;
@@ -346,7 +376,7 @@ ipcMain.handle('project-save', async (event, { doc, filePath, saveAs, lang } = {
         ? path.basename(target)
         : `${path.basename(doc.videoPath || 'project').replace(/\.[^.]+$/, '')}.${projectFile.EXTENSION}`;
       const result = await dialog.showSaveDialog(BrowserWindow.fromWebContents(event.sender), {
-        title: 'Lưu dự án KathSub',
+        title: say('Lưu dự án KathSub', 'Save the KathSub project'),
         defaultPath: target ? path.join(path.dirname(target), base) : base,
         filters: PROJECT_FILTERS,
       });
@@ -356,14 +386,13 @@ ipcMain.handle('project-save', async (event, { doc, filePath, saveAs, lang } = {
         // "x.txt" typed in the dialog: the dialog only asked about overwriting x.txt, not the file we write
         target += `.${projectFile.EXTENSION}`;
         if (fs.existsSync(target)) {
-          const vi = lang !== 'en'; // main has no access to src/locales; the renderer sends its UI language
           const { response } = await dialog.showMessageBox(BrowserWindow.fromWebContents(event.sender), {
             type: 'warning',
-            buttons: vi ? ['Ghi đè', 'Hủy'] : ['Replace', 'Cancel'],
+            buttons: say(['Ghi đè', 'Hủy'], ['Replace', 'Cancel']),
             defaultId: 1,
             cancelId: 1,
             title: 'KathSub',
-            message: vi ? `${path.basename(target)} đã tồn tại. Ghi đè?` : `${path.basename(target)} already exists. Replace it?`,
+            message: say(`${path.basename(target)} đã tồn tại. Ghi đè?`, `${path.basename(target)} already exists. Replace it?`),
           });
           if (response !== 0) return { success: false, canceled: true };
         }
@@ -385,7 +414,7 @@ ipcMain.handle('project-save', async (event, { doc, filePath, saveAs, lang } = {
 ipcMain.handle('project-open', async (event) => {
   try {
     const result = await dialog.showOpenDialog(BrowserWindow.fromWebContents(event.sender), {
-      title: 'Mở dự án KathSub',
+      title: say('Mở dự án KathSub', 'Open a KathSub project'),
       properties: ['openFile'],
       filters: PROJECT_FILTERS,
     });
@@ -409,6 +438,33 @@ ipcMain.handle('autosave-write', async (event, doc) => {
   return write;
 });
 
+// ── Parked work ──
+// The queue holds one document per video but only the open one is in autosave.kathsub. Unsaved work of a video the
+// user switched away from is written here, one file per queue item, until that video is open again or saved. What a
+// crash leaves behind becomes recovery files at the next start.
+const PARKED_RE = new RegExp(`^autosave-parked-[\\w-]{1,60}\\.${projectFile.EXTENSION}$`);
+const parkedPath = (id) => {
+  const name = `autosave-parked-${id}.${projectFile.EXTENSION}`;
+  return typeof id === 'string' && PARKED_RE.test(name) ? path.join(app.getPath('userData'), name) : null;
+};
+let parkWriting = Promise.resolve(); // writes and deletes of parked files, in the order they were asked for
+const inParkOrder = (fn) => {
+  const run = parkWriting.then(fn);
+  parkWriting = run.catch(() => {});
+  return run;
+};
+
+ipcMain.handle('autosave-park', async (event, { id, doc } = {}) => {
+  const file = parkedPath(id);
+  if (!file || !projectFile.isDocument(doc)) return { success: false, code: 'badData' };
+  return inParkOrder(() => projectFile.writeProjectFile(file, projectFile.buildProject(doc, app.getVersion())));
+});
+ipcMain.handle('autosave-unpark', async (event, id) => {
+  const file = parkedPath(id);
+  if (file) await inParkOrder(() => fs.promises.unlink(file).catch(() => {}));
+  return true;
+});
+
 // ── Recovery files ──
 // autosave.kathsub only ever holds the work of the running session. At start-up whatever a previous session
 // left there (crash, or closed with unsaved work) is moved to its own autosave-recovery-<time>.kathsub, so
@@ -421,18 +477,22 @@ const recoveryPath = (id) => path.join(app.getPath('userData'), id);
 const RECOVERY_DAMAGED = new Set(['invalidJson', 'notProject', 'badData']);
 
 // → [{ id, project, videoExists }] oldest first. id is a file name; the renderer only ever hands it back.
+// One that holds a value of the wrong kind comes as { id, path, detail }: the user keeps or discards it.
 ipcMain.handle('recovery-list', async () => {
   const dir = app.getPath('userData');
-  try {
-    await autosaveWriting;
-    if (fs.existsSync(autosavePath())) {
+  const moveAside = async (file) => {
+    try {
       let id = `autosave-recovery-${Date.now()}.${projectFile.EXTENSION}`;
       for (let n = 1; fs.existsSync(recoveryPath(id)); n++) id = `autosave-recovery-${Date.now() + n}.${projectFile.EXTENSION}`;
-      await fs.promises.rename(autosavePath(), recoveryPath(id));
+      await fs.promises.rename(file, recoveryPath(id));
+    } catch (err) {
+      console.warn('[recovery] Could not move the last autosave aside:', err.message);
     }
-  } catch (err) {
-    console.warn('[recovery] Could not move the last autosave aside:', err.message);
-  }
+  };
+  await autosaveWriting;
+  await parkWriting;
+  if (fs.existsSync(autosavePath())) await moveAside(autosavePath());
+  for (const n of await fs.promises.readdir(dir).catch(() => [])) if (PARKED_RE.test(n)) await moveAside(path.join(dir, n));
   const names = (await fs.promises.readdir(dir).catch(() => [])).filter((n) => RECOVERY_RE.test(n)).sort();
   const out = [];
   for (const id of names) {
@@ -442,6 +502,8 @@ ipcMain.handle('recovery-list', async () => {
     } else if (RECOVERY_DAMAGED.has(res.code)) {
       console.warn('[recovery] Damaged, deleting:', id, res.code, res.error);
       await fs.promises.unlink(recoveryPath(id)).catch(() => {}); // would otherwise be offered on every start
+    } else if (res.code === 'badItem') {
+      out.push({ id, path: recoveryPath(id), detail: res.detail });
     } else {
       // Too large, saved by a newer KathSub, unreadable right now: the work may be fine, so keep the file
       // (a newer version or the user can still open it) and just don't offer it this time
@@ -482,18 +544,25 @@ try {
 // 'cancel-job' aborts the step in flight; the renderer also stops before starting the next step.
 
 let currentJob = null;   // AbortController of the step running now
+let jobEnded = Promise.resolve(); // settles when that step is over, its unfinished files removed
 let pendingAudio = null; // WAV extracted but not yet handed to a transcribe call
 
 async function runJob(fn) {
+  if (closing) return { success: false, cancelled: true, error: 'The app is closing' };
   // Model files may be half-deleted right now (see model-cache-delete)
   if (cacheDeleting) return { ...CACHE_DELETING };
+  if (currentJob) return { ...CACHE_BUSY };
   const ac = new AbortController();
   currentJob = ac;
-  try {
-    return await fn(ac.signal);
-  } finally {
-    if (currentJob === ac) currentJob = null;
-  }
+  const run = (async () => {
+    try {
+      return await fn(ac.signal);
+    } finally {
+      if (currentJob === ac) currentJob = null;
+    }
+  })();
+  jobEnded = run.catch(() => {});
+  return run;
 }
 
 ipcMain.handle('cancel-job', async () => {
@@ -521,16 +590,12 @@ ipcMain.handle('export-subtitle', async (event, { subtitles, outputPath, format 
   return ffmpegService.exportSubtitle(subtitles, outputPath, format);
 });
 
-ipcMain.handle('burn-subtitles', async (event, { videoPath, subtitles, overlays, outputPath, duration }) => {
-  if (!ffmpegService) return { success: false, error: 'FFmpeg service not available' };
-  return ffmpegService.burnSubtitles(videoPath, subtitles, overlays, outputPath, duration || 0, (progress) => {
-    try {
-      if (event?.sender && !event.sender.isDestroyed()) {
-        event.sender.send('burn-progress', progress);
-      }
-    } catch (_) {}
-  });
-});
+// Queue, cutter, GIF maker, voices, final video
+try {
+  require('./workspace').register(ipcMain, { runJob, say });
+} catch (err) {
+  console.error('[Workspace] Failed to load:', err.message);
+}
 
 // ─── Timeline waveform (audio peaks, cached in ~/.kathsub/waveforms) ─────────
 // Not a cancellable job: it runs beside transcribe / burn, and asking for another video stops the one before.

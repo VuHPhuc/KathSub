@@ -1,8 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { t, errorMessage } from '../../locales';
 
-// Disk used by downloaded models, with delete per group / all. Collapsed until opened so the dialog
-// does not scan the disk every time it opens. Paths never leave the main process: only group keys
+// Disk used by downloaded models, with delete per group / all. Paths never leave the main process: only group keys
 // ('whisper:small', 'nllb', 'downloads', 'all') and Ollama model names are sent.
 
 function formatSize(bytes, lang) {
@@ -17,12 +16,12 @@ function groupLabel(g, lang) {
   if (g.type === 'vad') return t('cacheVad', lang);
   if (g.type === 'nllb') return t('cacheNllb', lang);
   if (g.type === 'ocr') return t('cacheOcr', lang);
+  if (g.type === 'tts') return t('cacheTts', lang);
   if (g.type === 'downloads') return t('cacheDownloads', lang);
   return t('cacheOther', lang);
 }
 
 export default function ModelCache({ uiLang, disabled, addToast, onBusyChange, onOllamaChanged }) {
-  const [open,       setOpen]       = useState(false);
   const [info,       setInfo]       = useState(null);  // model-cache-info result
   const [loading,    setLoading]    = useState(false);
   const [error,      setError]      = useState('');
@@ -46,10 +45,10 @@ export default function ModelCache({ uiLang, disabled, addToast, onBusyChange, o
     }
   }, []);
 
-  // On opening, and again when a job starts or ends (its first run may have downloaded a model)
+  // At first, and again when a job starts or ends (its first run may have downloaded a model)
   useEffect(() => {
-    if (open) load();
-  }, [open, disabled, load]);
+    load();
+  }, [disabled, load]);
 
   const remove = async (key, run, label) => {
     setConfirmKey(null);
@@ -96,73 +95,57 @@ export default function ModelCache({ uiLang, disabled, addToast, onBusyChange, o
   };
 
   let body = null;
-  if (open) {
-    if (loading && !info) body = <div className="at-hint">{t('cacheLoading', uiLang)}</div>;
-    else if (error) {
-      body = (
-        <div className="mc-row">
-          <span className="at-error">{t('cacheLoadFailed', uiLang)} {error}</span>
-          <button className="btn btn-ghost mc-btn" onClick={load} disabled={loading}>{t('retry', uiLang)}</button>
-        </div>
-      );
-    } else if (info) {
-      body = (
-        <>
-          {disabled && <div className="at-hint">{t('cacheLockedWhileRunning', uiLang)}</div>}
-          {groups.length === 0 ? (
-            <div className="at-hint">{t('cacheEmpty', uiLang)}</div>
-          ) : (
-            <>
-              {groups.map((g) => (
-                <div className="mc-row" key={g.key}>
-                  <span className="mc-name">{groupLabel(g, uiLang)}</span>
-                  <span className="mc-size">{formatSize(g.size, uiLang)}</span>
-                  {deleteControl(g.key, () => deleteGroup(g.key, groupLabel(g, uiLang)))}
-                </div>
-              ))}
-              <div className="mc-row mc-total">
-                <span className="mc-name">{t('cacheTotal', uiLang)}</span>
-                <span className="mc-size">{formatSize(total, uiLang)}</span>
-                {deleteControl('all', () => deleteGroup('all', t('cacheAll', uiLang)), t('cacheDeleteAll', uiLang))}
+  if (loading && !info) body = <div className="at-hint">{t('cacheLoading', uiLang)}</div>;
+  else if (error) {
+    body = (
+      <div className="mc-row">
+        <span className="at-error">{t('cacheLoadFailed', uiLang)} {error}</span>
+        <button className="btn btn-ghost mc-btn" onClick={load} disabled={loading}>{t('retry', uiLang)}</button>
+      </div>
+    );
+  } else if (info) {
+    body = (
+      <>
+        {disabled && <div className="at-hint">{t('cacheLockedWhileRunning', uiLang)}</div>}
+        {groups.length === 0 ? (
+          <div className="at-hint">{t('cacheEmpty', uiLang)}</div>
+        ) : (
+          <>
+            {groups.map((g) => (
+              <div className="mc-row" key={g.key}>
+                <span className="mc-name">{groupLabel(g, uiLang)}</span>
+                <span className="mc-size">{formatSize(g.size, uiLang)}</span>
+                {deleteControl(g.key, () => deleteGroup(g.key, groupLabel(g, uiLang)))}
               </div>
-            </>
-          )}
-          {info.groups.some((g) => g.unreadable) && <div className="at-hint">{t('cacheUnreadable', uiLang)}</div>}
-          <div className="at-hint mc-path">{info.cacheDir}</div>
+            ))}
+            <div className="mc-row mc-total">
+              <span className="mc-name">{t('cacheTotal', uiLang)}</span>
+              <span className="mc-size">{formatSize(total, uiLang)}</span>
+              {deleteControl('all', () => deleteGroup('all', t('cacheAll', uiLang)), t('cacheDeleteAll', uiLang))}
+            </div>
+          </>
+        )}
+        {info.groups.some((g) => g.unreadable) && <div className="at-hint">{t('cacheUnreadable', uiLang)}</div>}
+        <div className="at-hint mc-path">{info.cacheDir}</div>
 
-          <div className="at-setup-title mc-subtitle">{t('cacheOllamaTitle', uiLang)}</div>
-          {!info.ollama?.running ? (
-            <div className="at-hint">{t('cacheOllamaNotRunning', uiLang)}</div>
-          ) : info.ollama.models.length === 0 ? (
-            <div className="at-hint">{t('cacheOllamaEmpty', uiLang)}</div>
-          ) : (
-            info.ollama.models.map((m) => (
-              <div className="mc-row" key={m.name}>
-                <span className="mc-name">{m.name}</span>
-                <span className="mc-size">{formatSize(m.size, uiLang)}</span>
-                {deleteControl(`ollama:${m.name}`, () => deleteOllama(m.name))}
-              </div>
-            ))
-          )}
-          <div className="at-hint">{t('cacheOllamaNote', uiLang)}</div>
-        </>
-      );
-    }
+        <div className="at-setup-title mc-subtitle">{t('cacheOllamaTitle', uiLang)}</div>
+        {!info.ollama?.running ? (
+          <div className="at-hint">{t('cacheOllamaNotRunning', uiLang)}</div>
+        ) : info.ollama.models.length === 0 ? (
+          <div className="at-hint">{t('cacheOllamaEmpty', uiLang)}</div>
+        ) : (
+          info.ollama.models.map((m) => (
+            <div className="mc-row" key={m.name}>
+              <span className="mc-name">{m.name}</span>
+              <span className="mc-size">{formatSize(m.size, uiLang)}</span>
+              {deleteControl(`ollama:${m.name}`, () => deleteOllama(m.name))}
+            </div>
+          ))
+        )}
+        <div className="at-hint">{t('cacheOllamaNote', uiLang)}</div>
+      </>
+    );
   }
 
-  return (
-    <section className="at-section mc-section">
-      <button
-        className="mc-toggle"
-        id="btn-model-cache"
-        onClick={() => setOpen((v) => !v)}
-        aria-expanded={open}
-      >
-        <span>{open ? '▾' : '▸'} {t('cacheTitle', uiLang)}</span>
-        {open && info && !loading && <span className="mc-size">{formatSize(total, uiLang)}</span>}
-        {open && loading && <span className="mc-status">{t('cacheLoading', uiLang)}</span>}
-      </button>
-      {body}
-    </section>
-  );
+  return <section className="model-cache">{body}</section>;
 }

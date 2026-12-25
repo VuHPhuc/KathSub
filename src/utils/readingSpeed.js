@@ -56,12 +56,6 @@ export function readingSpeedOf(sub, limits = DEFAULT_READING_SPEED) {
   return { chars, duration, cps, level, short, flagged: level !== 'ok' || short };
 }
 
-// id → readingSpeedOf(sub) for the whole list (memoise on the list + limits: the timeline renders every frame)
-export function readingSpeedMap(subtitles, limits) {
-  const map = new Map();
-  for (const sub of subtitles) map.set(sub.id, readingSpeedOf(sub, limits));
-  return map;
-}
 
 export const formatCps = (cps) => (Number.isFinite(cps) ? cps.toFixed(1) : '∞');
 

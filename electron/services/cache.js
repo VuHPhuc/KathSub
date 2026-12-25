@@ -12,6 +12,7 @@ const whisper = () => require('./whisper');
 const translate = () => require('./translate');
 const ollama = () => require('./ollama');
 const ocr = () => require('./ocr');
+const tts = () => require('./tts');
 
 // Resolve `rel` under `base`; throws when the result is `base` itself or escapes it (.., absolute, UNC,
 // other drive). A real name that only starts with dots ("..cache") is inside and allowed (REV-05).
@@ -34,6 +35,7 @@ function knownGroups() {
     { key: 'vad', type: 'vad', name: 'Silero VAD', base: CACHE_DIR, entries: [VAD_REPO] },
     { key: 'nllb', type: 'nllb', name: 'NLLB-200 600M', base: CACHE_DIR, entries: [NLLB_MODEL] },
     { key: 'ocr', type: 'ocr', name: 'Tesseract', base: CACHE_DIR, entries: [ocr().OCR_DIR] },
+    { key: 'tts', type: 'tts', name: 'MMS TTS', base: CACHE_DIR, entries: tts().MMS_REPOS },
   ];
 }
 
@@ -126,6 +128,7 @@ async function getCacheInfo() {
 async function resetPipelines(types) {
   if (types.has('whisper') || types.has('vad') || types.has('other')) await whisper().resetModels();
   if (types.has('nllb') || types.has('other')) await translate().resetModels();
+  if (types.has('tts') || types.has('other')) await tts().resetModels();
 }
 
 // key: a group key from getCacheInfo, or 'all'
