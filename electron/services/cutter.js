@@ -4,9 +4,12 @@
 // and is exact everywhere.
 
 const fs = require('fs');
+const os = require('os');
+const path = require('path');
 const { runFfmpeg } = require('./ffmpeg');
 const { probe, audioWarning, hasIndex, openSource, PATIENT } = require('./media');
 const { writeOutput } = require('./output');
+const { planCompression, pixelFormat, MIN_KBPS } = require('./smartCompress');
 
 const COMPRESSED_MARK = 'KathSubCompressed';
 const CRF = { light: 18, balanced: 23, strong: 28 };
@@ -95,22 +98,111 @@ async function cutParts({ videoPath, parts, precise }, { signal, onProgress } = 
   return { success: true, files, ...(precise && audioWarning(info)) };
 }
 
-// codec: 'h264' | 'h265' ; quality: 'light' | 'balanced' | 'strong' → { success, outputPath, before, after, warning? }, sizes in bytes
-async function compressVideo({ videoPath, outputPath, codec = 'h264', quality = 'balanced' }, { signal, onProgress } = {}) {
-  const info = await probe(videoPath, signal);
-  if (!info.success) return info;
-  const video = codec === 'h265' ? ['-c:v', 'libx265', '-tag:v', 'hvc1', '-x265-params', 'log-level=error'] : ['-c:v', 'libx264'];
-  // Each sound stays as it is where MP4 can hold it
-  const audio = info.audioTracks.flatMap((t, i) => (['aac', 'mp3', 'ac3', 'eac3'].includes(t.codec) ? [`-c:a:${i}`, 'copy'] : [`-c:a:${i}`, 'aac', `-b:a:${i}`, '192k']));
-  const { input, sounds } = openSource(info);
-  const res = await writeOutput(outputPath, info.path, (partial) => runFfmpeg([
-    '-y', ...input, ...decodable(sounds), ...PATIENT, ...EVEN_SIZE,
-    ...video, '-crf', String(CRF[quality] ?? CRF.balanced), '-preset', 'medium', '-pix_fmt', 'yuv420p', ...audio,
-    '-metadata', `comment=${COMPRESSED_MARK}`, ...FAST_START(outputPath), partial,
-  ], { signal, onProgress, duration: info.duration, allPictures: true }));
-  if (!res.success) return res;
-  onProgress?.(100);
-  return { ...res, before: info.size, after: (await fs.promises.stat(res.outputPath)).size, ...audioWarning(info) };
+// Subtitles a compressed file can keep. MP4 holds only its own kind, so a video with others becomes an MKV, which also
+// takes the fonts they need.
+const MP4_SUBS = new Set(['mov_text']);
+const MKV_SUBS = new Set(['subrip', 'ass', 'ssa', 'webvtt', 'hdmv_pgs_subtitle', 'dvd_subtitle', 'dvb_subtitle']);
+const compressedExt = (info) => (info.subtitleTracks.some((s) => MKV_SUBS.has(s.codec)) ? '.mkv' : '.mp4');
+
+const MP4_SOUNDS = ['aac', 'mp3', 'ac3', 'eac3'];
+const MKV_SOUNDS = [...MP4_SOUNDS, 'opus', 'vorbis', 'flac', 'dts', 'truehd'];
+const AAC_KBPS = 192;
+const canCopy = (info, track) => (compressedExt(info) === '.mkv' ? MKV_SOUNDS : MP4_SOUNDS).includes(track.codec);
+
+const videoCodec = (codec, more = []) => (codec === 'h265'
+  ? ['-c:v', 'libx265', '-x265-params', ['log-level=error', ...more].join(':')]
+  : ['-c:v', 'libx264']);
+
+// What the sounds of the compressed file will weigh → { success, bytes, lean }
+// lean: all of them have to be made smaller, because the untouched ones would take too much of targetBytes
+async function audioBytes(info, targetBytes, signal) {
+  const aac = (AAC_KBPS * 125) * info.duration;
+  const kept = info.audioTracks.filter((t) => canCopy(info, t));
+  let bytes = (info.audioTracks.length - kept.length) * aac;
+  if (kept.length) {
+    const res = await runFfmpeg(['-i', info.path, ...kept.flatMap((t) => ['-map', `0:${t.index}`]), '-c', 'copy', '-f', 'null', '-'], { signal });
+    if (!res.success) return res;
+    bytes += Number((res.stderr.match(/audio:\s*(\d+)k/i) || [])[1] || 0) * 1024;
+  }
+  const small = info.audioTracks.length * aac;
+  const lean = targetBytes > 0 && bytes > targetBytes * 0.2 && small < bytes;
+  return { success: true, bytes: lean ? small : bytes, lean };
 }
 
-module.exports = { cutParts, compressVideo, range, COMPRESSED_MARK };
+// How strong the compression can be → see decide() in smartCompress.js. targetBytes: 0 = as small as still looks sharp
+const planCompress = ({ videoPath, codec = 'h265', targetBytes = 0 }, run) => planCompression({
+  videoPath, codec, targetBytes, encoding: { video: videoCodec, filter: EVEN_SIZE, audioBytes },
+}, run);
+
+// Two passes: the first learns where the bits are needed, the second spends exactly what targetBytes leaves for the
+// picture. Should the result still be too big, the second runs again with a little less.
+async function encodeToSize({ info, codec, targetBytes, sound, before, after, partial }, { signal, onProgress }) {
+  // What the container adds for every picture and every piece of sound (about 47 a second), and a little to spare
+  const container = info.duration * ((info.fps || 25) + 47 * info.audioTracks.length) * 14;
+  const picture = targetBytes * 0.985 - sound.bytes - container;
+  let kbps = Math.floor((picture * 8) / info.duration / 1000);
+  if (kbps < MIN_KBPS) return { success: false, code: 'targetTooSmall', error: 'Dung lượng này quá nhỏ cho độ dài của video' };
+  // The encoders write their notes under a relative name: x265 cannot take a path with a drive letter
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'kathsub_2pass_'));
+  const pass = (n) => [
+    ...videoCodec(codec, [`pass=${n}`, 'stats=pass.log', ...(n === 1 ? ['no-slow-firstpass=1'] : [])]),
+    ...(codec === 'h265' ? [] : ['-pass', String(n), '-passlogfile', 'pass']),
+    '-b:v', `${kbps}k`, '-preset', 'medium', '-pix_fmt', pixelFormat(info, codec),
+  ];
+  try {
+    const first = await runFfmpeg(['-y', '-i', info.path, '-map', '0:V:0', '-an', '-sn', ...PATIENT, ...EVEN_SIZE, ...pass(1), '-f', 'null', '-'], {
+      signal, cwd: dir, duration: info.duration, onProgress: (p) => onProgress?.(Math.round(p * 0.35)),
+    });
+    if (!first.success) return first;
+    for (let attempt = 1; ; attempt++) {
+      const res = await runFfmpeg(['-y', ...before, ...pass(2), ...after, partial], {
+        signal, cwd: dir, duration: info.duration, allPictures: true, onProgress: (p) => onProgress?.(Math.round(35 + p * 0.64)),
+      });
+      if (!res.success) return res;
+      const { size } = await fs.promises.stat(partial);
+      if (size <= targetBytes || attempt === 3) return res;
+      kbps = Math.floor(kbps * (targetBytes / size) * 0.98);
+    }
+  } finally {
+    await fs.promises.rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+// codec: 'h264' | 'h265' ; how strong, either quality: 'light' | 'balanced' | 'strong', or what planCompress() answered:
+// crf and / or targetBytes (never larger than that; without crf the file uses all of it)
+// → { success, outputPath, before, after, warning? }, sizes in bytes
+async function compressVideo({ videoPath, outputPath, codec = 'h264', quality = 'balanced', crf = null, targetBytes = 0 }, { signal, onProgress } = {}) {
+  const info = await probe(videoPath, signal);
+  if (!info.success) return info;
+  const sound = targetBytes > 0 ? await audioBytes(info, targetBytes, signal) : { success: true, lean: false };
+  if (!sound.success) return sound;
+  const mkv = /\.mkv$/i.test(outputPath);
+  // Each sound stays as it is where the file can hold it
+  const audio = info.audioTracks.flatMap((t, i) => (canCopy(info, t) && !sound.lean ? [`-c:a:${i}`, 'copy'] : [`-c:a:${i}`, 'aac', `-b:a:${i}`, `${AAC_KBPS}k`]));
+  const subs = info.subtitleTracks.filter((s) => (mkv ? MKV_SUBS : MP4_SUBS).has(s.codec));
+  const { input, sounds } = openSource(info);
+  const before = [
+    ...input, ...decodable(sounds), ...subs.flatMap((s) => ['-map', `0:${s.index}`]), ...(mkv ? ['-map', '0:t?', '-c:t', 'copy'] : []),
+    ...PATIENT, ...EVEN_SIZE,
+  ];
+  const after = [
+    ...(codec === 'h265' && !mkv ? ['-tag:v', 'hvc1'] : []), ...audio, ...(subs.length ? ['-c:s', 'copy'] : []),
+    '-metadata', `comment=${COMPRESSED_MARK}`, ...FAST_START(outputPath),
+  ];
+  const strength = Number(crf) > 0 ? Number(crf) : targetBytes > 0 ? null : CRF[quality] ?? CRF.balanced;
+  const res = await writeOutput(outputPath, info.path, async (partial) => {
+    if (strength !== null) {
+      const done = await runFfmpeg([
+        '-y', ...before, ...videoCodec(codec), '-crf', String(strength), '-preset', 'medium', '-pix_fmt', pixelFormat(info, codec), ...after, partial,
+      ], { signal, onProgress, duration: info.duration, allPictures: true });
+      if (!done.success || !(targetBytes > 0) || (await fs.promises.stat(partial)).size <= targetBytes) return done;
+    }
+    return encodeToSize({ info, codec, targetBytes, sound, before, after, partial }, { signal, onProgress });
+  });
+  if (!res.success) return res;
+  onProgress?.(100);
+  const size = (await fs.promises.stat(res.outputPath)).size;
+  return { ...res, before: info.size, after: size, ...(targetBytes > 0 && size > targetBytes ? { warning: 'compressOver' } : {}), ...audioWarning(info) };
+}
+
+module.exports = { cutParts, planCompress, compressVideo, compressedExt, range, COMPRESSED_MARK };

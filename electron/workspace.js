@@ -6,7 +6,7 @@ const path = require('path');
 const { dialog, shell, BrowserWindow } = require('electron');
 const { probe, thumbnails, sidecarPath, isVideoPath } = require('./services/media');
 const { renderVideo } = require('./services/render');
-const { cutParts, compressVideo } = require('./services/cutter');
+const { cutParts, planCompress, compressVideo, compressedExt } = require('./services/cutter');
 const { gifFrames, makeGif } = require('./services/gif');
 const { exportSubtitle, tryUnlink } = require('./services/ffmpeg');
 const { readSubtitleFile } = require('./services/subtitleFile');
@@ -73,8 +73,13 @@ function register(ipcMain, { runJob, say }) {
     const parts = job.parts.map(({ start, end }, i) => ({ start, end, outputPath: files[i] }));
     return cutParts({ videoPath: job.videoPath, parts, precise: Boolean(job.precise) }, { signal, onProgress: progressTo(event) });
   }));
-  handle('compress-video', (event, job) => runJob(async (signal) =>
-    compressVideo({ ...job, outputPath: await output.reservePath(job.name, '.mp4') }, { signal, onProgress: progressTo(event) })));
+  // job: { videoPath, codec, targetBytes (0: as small as still looks sharp) } → the strength to use, or why not to
+  handle('compress-plan', (event, job) => runJob((signal) => planCompress(job, { signal, onProgress: progressTo(event) })));
+  handle('compress-video', (event, job) => runJob(async (signal) => {
+    const info = await probe(job.videoPath, signal);
+    if (!info.success) return info;
+    return compressVideo({ ...job, outputPath: await output.reservePath(job.name, compressedExt(info)) }, { signal, onProgress: progressTo(event) });
+  }));
   handle('gif-frames', (event, job) => runJob((signal) => gifFrames(job, { signal, onProgress: progressTo(event) })));
   handle('make-gif', (event, job) => runJob(async (signal) =>
     makeGif({ ...job, outputPath: await output.reservePath(job.name, '.gif') }, { signal, onProgress: progressTo(event) })));

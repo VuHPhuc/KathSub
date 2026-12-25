@@ -58,6 +58,7 @@ contextBridge.exposeInMainWorld('electron', {
   renderVideo:    (job)       => ipcRenderer.invoke('render-video', job),
   saveSubtitles:  (data)      => ipcRenderer.invoke('save-subtitles', data),
   cutVideo:       (job)       => ipcRenderer.invoke('cut-video', job),
+  compressPlan:   (job)       => ipcRenderer.invoke('compress-plan', job),
   compressVideo:  (job)       => ipcRenderer.invoke('compress-video', job),
   gifFrames:      (job)       => ipcRenderer.invoke('gif-frames', job),
   makeGif:        (job)       => ipcRenderer.invoke('make-gif', job),

@@ -620,6 +620,7 @@ const ERROR_KEYS = {
   write: 'errWriteFile',
   sameFile: 'exportOverItself',
   picturesLost: 'errPicturesLost',
+  targetTooSmall: 'compressImpossible',
   minorIntimate: 'errMinorIntimate', // electron/services/translate.js
 };
 

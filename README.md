@@ -87,7 +87,9 @@ Bạn có thể tải các bản phát hành chính thức trực tiếp tại m
 
 ### 9. ✂️ Cắt & nén video (gộp từ KathTrimmer)
 - Cắt lấy một đoạn hoặc tách đôi video, giữ nguyên chất lượng; kéo mốc ngay trên dải khung hình, phím `I` / `O` đặt điểm đầu / cuối.
-- Nén bằng H.264 hoặc H.265 với ba mức, báo dung lượng trước và sau, cảnh báo khi video có vẻ đã được nén.
+- **Nén thông minh:** đặt dung lượng tối đa (500 MB, 1 GB, 2 GB hoặc tự nhập) hay để **Tự động**. App nén thử vài đoạn, đo độ nét (VMAF) rồi chọn mức nhẹ nhất mà vẫn nét; nếu ép tới đó sẽ bị mờ thì báo trước kèm dung lượng nên dùng.
+- Hoặc tự chọn H.264 / H.265 với ba mức; báo dung lượng trước và sau, cảnh báo khi video có vẻ đã được nén.
+- Giữ phụ đề nhúng (video có phụ đề nhúng được lưu dạng MKV) và màu 10-bit khi nén bằng H.265.
 
 ### 10. 🖼️ Tạo ảnh GIF (gộp từ KathGifMaker)
 - Chọn đoạn, lấy khung hình, bỏ các khung không cần rồi lưu thành GIF.

@@ -27,6 +27,9 @@ function parseProbe(text) {
     // index: number of the stream in the file ; codec: '' while ffmpeg has met no sound in it (see probe)
     audioTracks: audios.filter(([, a]) => !/^(none|ac4|mpegh_3d_audio)\b/.test(a))
       .map(([index, a]) => ({ index, codec: /\b0 channels\b/.test(a) ? '' : a.match(/^\w*/)[0] })),
+    // Subtitles stored as a track of the file. codec: 'subrip', 'ass', 'hdmv_pgs_subtitle'…
+    subtitleTracks: [...new Map([...text.matchAll(/Stream #0:(\d+).*?: Subtitle: (\w+)/g)].map((m) => [Number(m[1]), m[2]]))]
+      .map(([index, codec]) => ({ index, codec })),
     compressed: /Kath(?:Sub|Trimmer)Compressed/.test(text), // written by services/cutter.js and by KathTrimmer
     // As players show it: upright and with square pixels. stretched: the stored pixels are not square (DVD, HDV)
     width: 0, height: 0, stretched: false, fps: 0, vcodec: '', pixFmt: '', acodec: '', sampleRate: 0, channels: '',
