@@ -7,8 +7,8 @@
  * - Đọc phiên bản động từ package.json.
  * - Lấy GitHub Token tự động từ `git credential fill` hoặc biến môi trường GITHUB_TOKEN / GH_TOKEN.
  * - Đọc RELEASE_NOTES_<version>.md chuẩn UTF-8 (tránh mojibake L-019).
- * - Tạo/Cập nhật GitHub Release (draft: false, prerelease: false).
- * - Stream upload 4 file: KathSub-Setup-<version>.exe, KathSub Portable <version>.exe, .blockmap, latest.yml.
+ * - Tạo GitHub Release ở dạng nháp, tải đủ file rồi mới công khai: app của người dùng không bao giờ thấy bản thiếu file.
+ * - Tải song song 4 file bằng curl: KathSub-Setup-<version>.exe, KathSub Portable <version>.exe, .blockmap, latest.yml.
  * - Idempotent: Tự xóa asset cũ nếu bị đứt mạng upload lại (tránh lỗi 422 already_exists).
  * - Kiểm chứng sau phát hành qua API /releases/latest.
  */
@@ -126,71 +126,31 @@ function githubRequest(urlStr, options = {}, token) {
   });
 }
 
+// Tải bằng curl (có sẵn trong Windows 10 trở lên): với file ~200 MB nhanh hơn https của Node khoảng 10 lần.
+// Token đi qua stdin, không nằm trong dòng lệnh.
 function uploadAsset(uploadUrlStr, filePath, fileName, contentType, token) {
   return new Promise((resolve, reject) => {
-    const stat = fs.statSync(filePath);
-    const cleanUrl = uploadUrlStr.replace(/\{.*?\}/, '');
-    const targetUrl = new URL(cleanUrl);
+    const targetUrl = new URL(uploadUrlStr.replace(/\{.*?\}/, ''));
     targetUrl.searchParams.set('name', fileName);
-
-    const headers = {
-      'User-Agent': 'KathSub-Release-Agent',
-      'Accept': 'application/vnd.github+json',
-      'X-GitHub-Api-Version': '2022-11-28',
-      'Authorization': `Bearer ${token}`,
-      'Content-Type': contentType || 'application/octet-stream',
-      'Content-Length': stat.size,
-    };
-
-    const req = https.request({
-      protocol: targetUrl.protocol,
-      hostname: targetUrl.hostname,
-      port: targetUrl.port || 443,
-      path: targetUrl.pathname + targetUrl.search,
-      method: 'POST',
-      headers,
-    }, (res) => {
-      const chunks = [];
-      res.on('data', (c) => chunks.push(c));
-      res.on('end', () => {
-        const raw = Buffer.concat(chunks).toString('utf8');
-        let parsed;
-        try { parsed = JSON.parse(raw); } catch (_) { parsed = raw; }
-        if (res.statusCode === 201) {
-          resolve(parsed);
-        } else {
-          const err = new Error(`Upload error ${res.statusCode}: ${typeof parsed === 'object' ? JSON.stringify(parsed) : parsed}`);
-          err.status = res.statusCode;
-          err.data = parsed;
-          reject(err);
-        }
-      });
+    const child = child_process.spawn('curl', [
+      '-sS', '-K', '-', '-X', 'POST', '--data-binary', `@${filePath}`, '-w', '\n%{http_code}', targetUrl.href,
+    ], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    let out = '';
+    let err = '';
+    child.stdout.on('data', (d) => { out += d; });
+    child.stderr.on('data', (d) => { err += d; });
+    child.on('error', reject);
+    child.on('close', () => {
+      const status = Number(out.slice(out.lastIndexOf('\n') + 1));
+      if (status === 201) resolve();
+      else reject(new Error(`Upload error ${status || ''} (${fileName}): ${(err || out).slice(0, 300)}`));
     });
-
-    req.on('error', reject);
-
-    let uploadedBytes = 0;
-    let lastPercent = -1;
-    const stream = fs.createReadStream(filePath);
-    stream.on('data', (chunk) => {
-      uploadedBytes += chunk.length;
-      const pct = Math.floor((uploadedBytes / stat.size) * 100);
-      if (pct !== lastPercent && (pct % 5 === 0 || uploadedBytes === stat.size)) {
-        lastPercent = pct;
-        const mb = (uploadedBytes / (1024 * 1024)).toFixed(1);
-        const totalMb = (stat.size / (1024 * 1024)).toFixed(1);
-        process.stdout.write(`\r   ⏳ Đang tải [${fileName}]: ${mb}/${totalMb} MB (${pct}%)`);
-      }
-    });
-    stream.on('end', () => {
-      process.stdout.write('\n');
-    });
-    stream.on('error', (err) => {
-      req.destroy(err);
-      reject(err);
-    });
-
-    stream.pipe(req);
+    child.stdin.end([
+      `header = "Authorization: Bearer ${token}"`,
+      `header = "Content-Type: ${contentType || 'application/octet-stream'}"`,
+      'header = "User-Agent: KathSub-Release-Agent"',
+      '',
+    ].join('\n'));
   });
 }
 
@@ -242,8 +202,10 @@ async function main() {
   console.log(`4. Kiểm tra Release tag ${TAG} trên GitHub:`);
   let release = null;
   try {
-    const existing = await githubRequest(`/repos/${OWNER}/${REPO}/releases/tags/${TAG}`, {}, token);
-    release = existing.data;
+    // Danh sách này có cả bản nháp, còn /releases/tags/ thì không
+    const listed = await githubRequest(`/repos/${OWNER}/${REPO}/releases?per_page=100`, {}, token);
+    release = listed.data.find((r) => r.tag_name === TAG);
+    if (!release) throw Object.assign(new Error('Chưa có release'), { status: 404 });
     console.log(`   ℹ️ Release ${TAG} đã tồn tại (ID: ${release.id}). Cập nhật thông tin...`);
     const updateRes = await githubRequest(`/repos/${OWNER}/${REPO}/releases/${release.id}`, {
       method: 'PATCH',
@@ -252,7 +214,6 @@ async function main() {
         target_commitish: 'main',
         name: RELEASE_NAME,
         body: releaseNotes,
-        draft: false,
         prerelease: false,
       },
     }, token);
@@ -268,7 +229,7 @@ async function main() {
           target_commitish: 'main',
           name: RELEASE_NAME,
           body: releaseNotes,
-          draft: false,
+          draft: true,
           prerelease: false,
         },
       }, token);
@@ -286,8 +247,8 @@ async function main() {
   const currentAssetsRes = await githubRequest(`/repos/${OWNER}/${REPO}/releases/${release.id}/assets`, {}, token);
   const currentAssets = currentAssetsRes.data || [];
 
-  for (const asset of ASSETS) {
-    const existingAsset = currentAssets.find((a) => a.name === asset.name);
+  await Promise.all(ASSETS.map(async (asset) => {
+    const existingAsset = currentAssets.find((a) => a.name === asset.name.replace(/ /g, '.')); // GitHub đổi dấu cách thành dấu chấm
     if (existingAsset) {
       console.log(`   ⚠️ Asset ${asset.name} đã tồn tại (ID: ${existingAsset.id}), đang xoá để tải mới...`);
       await githubRequest(`/repos/${OWNER}/${REPO}/releases/assets/${existingAsset.id}`, { method: 'DELETE' }, token);
@@ -297,8 +258,13 @@ async function main() {
     console.log(`   ⬆️ Đang tải lên: ${asset.name}...`);
     await uploadAsset(release.upload_url, asset.path, asset.name, asset.type, token);
     console.log(`   ✓ Hoàn tất tải lên: ${asset.name}`);
-  }
+  }));
   console.log('');
+
+  if (release.draft) {
+    release = (await githubRequest(`/repos/${OWNER}/${REPO}/releases/${release.id}`, { method: 'PATCH', body: { draft: false, make_latest: 'true' } }, token)).data;
+    console.log('   ✓ Đã tải đủ file, chuyển release từ nháp sang công khai.\n');
+  }
 
   // 6. Kiểm chứng Smoke Test sau phát hành
   console.log('6. Kiểm chứng sau phát hành qua API /releases/latest:');

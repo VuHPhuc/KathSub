@@ -96,6 +96,21 @@ async function reservePaths(names, ext) {
 
 const reservePath = async (name, ext) => (await reservePaths([name], ext))[0];
 
+// The same beside the video the file is made from. Where nothing can be written (a DVD, a read-only share) it goes to
+// the output folder. Tried with a real file: Windows does not tell otherwise.
+async function reserveBeside(source, name, ext) {
+  const dir = path.dirname(path.resolve(source));
+  const trial = path.join(dir, `.kathsub_${process.pid}_${Date.now()}.tmp`);
+  try {
+    await fs.promises.writeFile(trial, '', { flag: 'wx' });
+    await fs.promises.unlink(trial);
+    return freePath(dir, safeName(name), ext);
+  } catch (err) {
+    console.warn('[Output] Cannot write beside the video:', err.message);
+    return reservePath(name, ext);
+  }
+}
+
 // One file behind two paths, however they are written: case, slashes, short 8.3 names, links
 function sameFile(a, b) {
   if (path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase()) return true;
@@ -145,4 +160,4 @@ async function writeOutput(outputPath, source, write) {
   }
 }
 
-module.exports = { getOutputDir, makeOutputDir, setOutputDir, safeName, reservePath, reservePaths, writeOutput };
+module.exports = { getOutputDir, makeOutputDir, setOutputDir, safeName, reservePath, reservePaths, reserveBeside, writeOutput };

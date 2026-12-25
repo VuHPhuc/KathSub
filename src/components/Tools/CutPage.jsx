@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import useStore, { useFields } from '../../store/subtitleStore';
+import useStore, { samePath, useFields } from '../../store/subtitleStore';
 import { t } from '../../locales';
 import { Card, Check, Field, FooterActions, Segmented, Select } from '../common/ui';
 import { IconFolder, IconScissors, IconSliders } from '../Icons/StudioIcons';
@@ -91,7 +91,10 @@ export default function CutPage({ addToast, active }) {
       }
       const warning = done.warning && tr(done.warning).replace('{name}', () => source.name);
       setResult({ ...done, warning });
-      await showOutputDir(done.files[0], addToast);
+      // A compressed file goes beside its video, and only to the output folder when that cannot be written to
+      const [used, wanted] = [done.files[0], source.path].map((file) => file.replace(/[\\/][^\\/]*$/, ''));
+      if (mode !== 'compress') await showOutputDir(done.files[0], addToast);
+      else if (!samePath(used, wanted)) addToast(tr('outputFellBack').replace('{wanted}', () => wanted).replace('{used}', () => used), 'warning');
       if (useStore.getState().page === 'cut') return; // the result line says it
       addToast(tr('cutDone'), 'success');
       if (warning) addToast(warning, 'warning');
@@ -157,6 +160,7 @@ export default function CutPage({ addToast, active }) {
             )}
           </Card>
           <Card id="cut-output" icon={<IconSliders size={16} />} title={tr('outputFile')}>
+            {mode === 'compress' && <div className="hint">{tr('compressBeside')}</div>}
             <Field label={tr('fileName')}>
               <input className="input private" id="cut-name" value={name} placeholder={suggested} maxLength={120} onChange={(e) => setName(e.target.value)} disabled={locked} />
             </Field>

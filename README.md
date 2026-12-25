@@ -20,8 +20,8 @@ Bạn có thể tải các bản phát hành chính thức trực tiếp tại m
 
 | Tên tệp | Loại | Mô tả |
 | :--- | :---: | :--- |
-| [**KathSub-Setup-1.6.0.exe**](https://github.com/VuHPhuc/KathSub/releases) | **Bộ cài đặt (Installer)** | Tự động cài đặt vào máy, tạo biểu tượng ngoài màn hình Desktop và menu Start. Khuyên dùng cho người dùng phổ thông. |
-| [**KathSub Portable 1.6.0.exe**](https://github.com/VuHPhuc/KathSub/releases) | **Bản Portable (Chạy ngay)** | Chỉ cần nhấp đúp là mở phần mềm ngay, không cần cài đặt, có thể chép vào USB mang đi mọi nơi. |
+| [**KathSub-Setup-1.6.1.exe**](https://github.com/VuHPhuc/KathSub/releases) | **Bộ cài đặt (Installer)** | Tự động cài đặt vào máy, tạo biểu tượng ngoài màn hình Desktop và menu Start. Khuyên dùng cho người dùng phổ thông. |
+| [**KathSub Portable 1.6.1.exe**](https://github.com/VuHPhuc/KathSub/releases) | **Bản Portable (Chạy ngay)** | Chỉ cần nhấp đúp là mở phần mềm ngay, không cần cài đặt, có thể chép vào USB mang đi mọi nơi. |
 
 > **Lưu ý trên máy tính cục bộ:** Các file `.exe` cài đặt cũng đã được đóng gói sẵn trong thư mục cục bộ tại:  
 > `d:\code\KathSub\release\`
@@ -89,6 +89,7 @@ Bạn có thể tải các bản phát hành chính thức trực tiếp tại m
 - Cắt lấy một đoạn hoặc tách đôi video, giữ nguyên chất lượng; kéo mốc ngay trên dải khung hình, phím `I` / `O` đặt điểm đầu / cuối.
 - **Nén thông minh:** đặt dung lượng tối đa (500 MB, 1 GB, 2 GB hoặc tự nhập) hay để **Tự động**. App nén thử vài đoạn, đo độ nét (VMAF) rồi chọn mức nhẹ nhất mà vẫn nét; nếu ép tới đó sẽ bị mờ thì báo trước kèm dung lượng nên dùng.
 - Hoặc tự chọn H.264 / H.265 với ba mức; báo dung lượng trước và sau, cảnh báo khi video có vẻ đã được nén.
+- File nén được lưu **cùng thư mục với video gốc**.
 - Giữ phụ đề nhúng (video có phụ đề nhúng được lưu dạng MKV) và màu 10-bit khi nén bằng H.265.
 
 ### 10. 🖼️ Tạo ảnh GIF (gộp từ KathGifMaker)

@@ -78,7 +78,7 @@ function register(ipcMain, { runJob, say }) {
   handle('compress-video', (event, job) => runJob(async (signal) => {
     const info = await probe(job.videoPath, signal);
     if (!info.success) return info;
-    return compressVideo({ ...job, outputPath: await output.reservePath(job.name, compressedExt(info)) }, { signal, onProgress: progressTo(event) });
+    return compressVideo({ ...job, outputPath: await output.reserveBeside(info.path, job.name, compressedExt(info)) }, { signal, onProgress: progressTo(event) });
   }));
   handle('gif-frames', (event, job) => runJob((signal) => gifFrames(job, { signal, onProgress: progressTo(event) })));
   handle('make-gif', (event, job) => runJob(async (signal) =>
